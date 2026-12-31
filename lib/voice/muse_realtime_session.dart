@@ -200,9 +200,16 @@ class MuseRealtimeSession {
   /// True while the mic gate is closed (the model is speaking).
   bool get isMicGateClosed => _gateMic;
 
-  /// Current adaptive echo floor (0 when no playback frame was measured yet).
+  /// Current adaptive echo floor.
+  ///
+  /// Before any playback frame has been measured the floor is SEEDED at
+  /// [bargeInAbsoluteMinRms], so the first trigger level is `min * margin`
+  /// (900 at the defaults) rather than the bare minimum: a mid-level speaker
+  /// echo (say RMS 600) is then correctly classified as echo and folded into
+  /// the floor instead of latching barge-in on the very first reply — which
+  /// would bring the original self-interruption defect back.
   double get echoFloor {
-    if (_echoHistory.isEmpty) return 0;
+    if (_echoHistory.isEmpty) return bargeInAbsoluteMinRms;
     final sorted = List<double>.from(_echoHistory)..sort();
     // p90: the loud tail of the echo distribution, so a single quiet frame
     // cannot drop the floor under the real echo level.
@@ -403,9 +410,10 @@ class MuseRealtimeSession {
     _responseDoneSub ??= client.responseDone.listen((status) {
       _replyStreaming = false;
       unawaited(_flushPlaybackBuffer(force: true));
-      // Reply finished: the barge-in latch and echo floor start fresh for the
-      // next reply (the user's turn is over).
-      _resetBargeIn();
+      // NOTE: the barge-in latch / echo floor are reset when the mic gate
+      // actually opens (see [_maybeOpenMicGate]), not here: reply audio may
+      // still be playing after `response.done`, and the user must still be able
+      // to interrupt it (the latch must survive the playback tail).
       if (_phase != VoicePhase.error) _setPhase(VoicePhase.listening);
     });
     _delegationSub ??= client.delegationCreated.listen((delegationId) {
@@ -517,6 +525,12 @@ class MuseRealtimeSession {
 
   /// Leaves the gate once nothing is streaming and playback drained + tail
   /// elapsed. A pending tail is re-checked by the keepalive tick.
+  ///
+  /// The barge-in latch and the echo floor are reset HERE, at the moment the
+  /// microphone is actually handed back to the user — NOT on `response.done`.
+  /// `response.done` can arrive while reply audio is still playing, and a
+  /// barge-in during that tail must still work (resetting there would drop the
+  /// latch mid-reply and expose the echo floor to a reset while audio plays).
   void _maybeOpenMicGate() {
     if (!_gateMic) return;
     if (_replyStreaming || _playbackDraining) {
@@ -527,6 +541,7 @@ class MuseRealtimeSession {
     if (_clock().isBefore(until)) return;
     _gateMic = false;
     _gateUntil = null;
+    _resetBargeIn();
   }
 
   void _handleReplyAudio(Uint8List chunk) {
