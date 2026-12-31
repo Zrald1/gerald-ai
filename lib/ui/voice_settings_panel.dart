@@ -110,6 +110,12 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
   String _museRealtimeBrain = VoiceSettings.defaultMuseRealtimeBrain;
   bool _museRealtimeBrainTouchedByUser = false;
 
+  /// Realtime voice id (fixed per session) and the talk-over barge-in toggle.
+  String _museRealtimeVoiceId = VoiceSettings.defaultMuseRealtimeVoiceId;
+  bool _museRealtimeVoiceTouchedByUser = false;
+  bool _museRealtimeBargeIn = true;
+  bool _museRealtimeBargeInTouchedByUser = false;
+
   /// Selected AssemblyAI voice mode, always one of
   /// [VoiceSettings.assemblyVoiceAutoLanguage] / [VoiceSettings.assemblyVoiceManual].
   late String _assemblyVoiceMode;
@@ -149,6 +155,10 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
     _museRealtimeBrain = VoiceSettings.normalizeMuseRealtimeBrain(
       settings.museRealtimeBrain,
     );
+    _museRealtimeVoiceId = VoiceSettings.normalizeMuseRealtimeVoiceId(
+      settings.museRealtimeVoiceId,
+    );
+    _museRealtimeBargeIn = settings.museRealtimeBargeIn;
     _wakeWordEnabled = settings.wakeWordEnabled;
     _assemblyVoiceMode = VoiceSettings.normalizeAssemblyVoiceMode(
       settings.assemblyVoiceMode,
@@ -264,6 +274,14 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
             settings.museRealtimeBrain,
           );
         }
+        if (!_museRealtimeVoiceTouchedByUser) {
+          _museRealtimeVoiceId = VoiceSettings.normalizeMuseRealtimeVoiceId(
+            settings.museRealtimeVoiceId,
+          );
+        }
+        if (!_museRealtimeBargeInTouchedByUser) {
+          _museRealtimeBargeIn = settings.museRealtimeBargeIn;
+        }
         if (!_wakeTouchedByUser) {
           _wakeWordEnabled = settings.wakeWordEnabled;
           _wakeWord = normalizeWakePhraseLabel(settings.wakeWord);
@@ -369,6 +387,8 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
           alwaysAllowTools: _alwaysAllowTools,
           museRealtimeEnabled: _museRealtimeEnabled,
           museRealtimeBrain: _museRealtimeBrain,
+          museRealtimeVoiceId: _museRealtimeVoiceId,
+          museRealtimeBargeIn: _museRealtimeBargeIn,
           wakeWordEnabled: _wakeWordEnabled,
           // An untouched persisted phrase (e.g. a legacy "hey gerald") is kept
           // verbatim; a phrase the user picked is already a bundled label.
@@ -842,8 +862,101 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
             ],
           ),
         ),
+        const SizedBox(height: 8),
+        // Voice id: fixed per session (handshake only), so a new session picks
+        // the change up. Only documented table ids are offered — an unknown id
+        // silently falls back to jade server-side.
+        _FieldShell(
+          label: 'Realtime voice',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final option in VoiceSettings.museRealtimeVoiceOptions)
+                    _PhraseChip(
+                      key: ValueKey('realtime-voice-${option.id}'),
+                      title: option.id,
+                      selected: _museRealtimeVoiceId == option.id,
+                      onTap: () => setState(() {
+                        _museRealtimeVoiceId = option.id;
+                        _museRealtimeVoiceTouchedByUser = true;
+                      }),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Current: $_museRealtimeVoiceId — '
+                '${_museRealtimeVoiceToneHint(_museRealtimeVoiceId)}. '
+                'Fixed per session; reconnect to switch.',
+                key: const ValueKey('realtime-voice-help'),
+                style: const TextStyle(
+                  color: Color(0xFF6E8199),
+                  fontSize: 10,
+                  height: 1.25,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Allow interrupting while speaking',
+                    style: TextStyle(
+                      color: Color(0xFF9FB3C8),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    'Talk over Gerald to cut the reply off. Off = the mic is '
+                    'muted while he speaks (no echo, but no talk-over either). '
+                    'If speakers are loud, raise volume or turn this off.',
+                    key: ValueKey('realtime-barge-in-help'),
+                    style: TextStyle(
+                      color: Color(0xFF6E8199),
+                      fontSize: 10,
+                      height: 1.25,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Switch(
+              key: const ValueKey('realtime-barge-in-switch'),
+              value: _museRealtimeBargeIn,
+              onChanged: (value) => setState(() {
+                _museRealtimeBargeIn = value;
+                _museRealtimeBargeInTouchedByUser = true;
+              }),
+            ),
+          ],
+        ),
       ],
     );
+  }
+
+  /// Tone hint for the selected realtime voice, from the documented table.
+  static String _museRealtimeVoiceToneHint(String id) {
+    for (final option in VoiceSettings.museRealtimeVoiceOptions) {
+      if (option.id == id) {
+        return option.gender == 'M'
+            ? 'masculine, ${option.label.toLowerCase()}'
+            : 'feminine, ${option.label.toLowerCase()}';
+      }
+    }
+    return VoiceSettings.defaultMuseRealtimeVoiceId;
   }
 
   /// Compact speech-to-text provider selector: AssemblyAI cloud (default,

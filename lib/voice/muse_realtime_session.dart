@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'microphone_capture_service.dart';
@@ -39,7 +40,17 @@ class MuseRealtimeSession {
     Duration? keepaliveInterval,
     Duration? reconnectBaseDelay,
     int? maxReconnectAttempts,
-  }) : resampler = resampler ?? StreamingPcm16Resampler(
+    this.bargeInEnabled = true,
+    double? bargeInMargin,
+    double? bargeInAbsoluteMinRms,
+    int? bargeInFrames,
+    int? echoFloorHistoryFrames,
+  }) : bargeInMargin = bargeInMargin ?? kBargeInMargin,
+       bargeInAbsoluteMinRms = bargeInAbsoluteMinRms ?? kBargeInAbsoluteMinRms,
+       bargeInFrames = bargeInFrames ?? kBargeInFrames,
+       echoFloorHistoryFrames =
+           echoFloorHistoryFrames ?? kEchoFloorHistoryFrames,
+       resampler = resampler ?? StreamingPcm16Resampler(
           inRate: 16000,
           outRate: kMuseRealtimeSampleRate,
         ),
@@ -88,6 +99,36 @@ class MuseRealtimeSession {
 
   /// Base delay of the linear reconnect backoff.
   static const Duration kReconnectBaseDelay = Duration(milliseconds: 200);
+
+  // --- energy-gated barge-in (feature 2) ---------------------------------
+
+  /// Whether talking over the reply may interrupt it. `false` = pure
+  /// half-duplex (mic muted with zeros the whole time the model speaks).
+  final bool bargeInEnabled;
+
+  /// How many times above the adaptive echo floor a mic frame must be to count
+  /// as the user's voice rather than speaker echo.
+  final double bargeInMargin;
+
+  /// Hard lower bound on the trigger level, in int16 RMS.
+  ///
+  /// 300 is about -40 dBFS: below that even a silent room's noise floor would
+  /// sit in the "loud" band on very quiet mics, and real speech at arm's
+  /// length measures in the low thousands.
+  final double bargeInAbsoluteMinRms;
+
+  /// Consecutive loud frames required before forwarding real mic audio.
+  /// 8 frames x ~40 ms = ~320 ms, inside the 250-350 ms window.
+  final int bargeInFrames;
+
+  /// How many frames of playback-time mic energy the rolling echo floor
+  /// remembers (about 1.5 s at the 40 ms cadence).
+  final int echoFloorHistoryFrames;
+
+  static const double kBargeInMargin = 3.0;
+  static const double kBargeInAbsoluteMinRms = 300;
+  static const int kBargeInFrames = 8;
+  static const int kEchoFloorHistoryFrames = 38;
 
   /// How long the mic stays gated after the reply audio fully drained.
   final Duration micGateTail;
@@ -144,6 +185,33 @@ class MuseRealtimeSession {
 
   /// True while the playback sink still owes us a chunk.
   bool _playbackDraining = false;
+
+  // --- energy-gated barge-in state ---------------------------------------
+  /// Rolling window of mic RMS values measured WHILE the gate was closed.
+  final List<double> _echoHistory = <double>[];
+
+  /// Consecutive frames above the trigger level.
+  int _loudFrames = 0;
+
+  /// Latched: the user is talking over the reply, forward REAL mic audio until
+  /// the reply ends. Latched so the audio never flickers between real/zeros.
+  bool _bargeInLatched = false;
+
+  /// True while the mic gate is closed (the model is speaking).
+  bool get isMicGateClosed => _gateMic;
+
+  /// Current adaptive echo floor (0 when no playback frame was measured yet).
+  double get echoFloor {
+    if (_echoHistory.isEmpty) return 0;
+    final sorted = List<double>.from(_echoHistory)..sort();
+    // p90: the loud tail of the echo distribution, so a single quiet frame
+    // cannot drop the floor under the real echo level.
+    final index = ((sorted.length - 1) * 0.9).round();
+    return sorted[index];
+  }
+
+  /// True while barge-in is latched for the current reply.
+  bool get bargeInActive => _bargeInLatched;
 
   // --- keepalive / reconnect --------------------------------------------
   Timer? _micWatchdog;
@@ -320,6 +388,8 @@ class MuseRealtimeSession {
       _interrupted = false;
       _replyStreaming = true;
       _closeMicGate();
+      // A fresh reply starts with a clean echo floor and no latch.
+      _resetBargeIn();
       _receivedAudioBytes = 0;
       _playedAudioBytes = 0;
       _pendingPlaybackList.clear();
@@ -333,6 +403,9 @@ class MuseRealtimeSession {
     _responseDoneSub ??= client.responseDone.listen((status) {
       _replyStreaming = false;
       unawaited(_flushPlaybackBuffer(force: true));
+      // Reply finished: the barge-in latch and echo floor start fresh for the
+      // next reply (the user's turn is over).
+      _resetBargeIn();
       if (_phase != VoicePhase.error) _setPhase(VoicePhase.listening);
     });
     _delegationSub ??= client.delegationCreated.listen((delegationId) {
@@ -356,14 +429,84 @@ class MuseRealtimeSession {
   void _handleMicBytes(Uint8List bytes) {
     if (!_running || _disposed || bytes.isEmpty) return;
     _lastFrameAt = _clock();
-    if (_gateMic) {
-      // Gated: keep the wire alive with silence of the SAME sample count the
-      // mic block would have produced, so timing stays real-time.
-      final resampled = resampler.convert(bytes);
-      client.sendAudio(Uint8List(resampled.lengthInBytes));
+    if (!_gateMic) {
+      client.sendAudio(resampler.convert(bytes));
       return;
     }
-    client.sendAudio(resampler.convert(bytes));
+    // The gate is closed (the model is speaking). Decide whether the user is
+    // talking over the reply or we are hearing our own speaker echo.
+    final resampled = resampler.convert(bytes);
+    if (_shouldForwardThroughGate(bytes)) {
+      client.sendAudio(resampled);
+      return;
+    }
+    // Gated: keep the wire alive with silence of the SAME sample count the mic
+    // block would have produced, so timing stays real-time.
+    client.sendAudio(Uint8List(resampled.lengthInBytes));
+  }
+
+  /// RMS of a PCM16 little-endian mono block, in int16 units.
+  static double pcm16Rms(Uint8List pcm16) {
+    final samples = pcm16.lengthInBytes ~/ 2;
+    if (samples <= 0) return 0;
+    final data = ByteData.sublistView(pcm16);
+    var sumSquares = 0.0;
+    for (var i = 0; i < samples; i++) {
+      final value = data.getInt16(i * 2, Endian.little).toDouble();
+      sumSquares += value * value;
+    }
+    return math.sqrt(sumSquares / samples);
+  }
+
+  /// Energy-gated barge-in decision for ONE mic frame while the gate is closed.
+  ///
+  /// 1. Measure the frame's RMS and fold it into the rolling echo floor, but
+  ///    only while NOT latched: the user's own speech must never ratchet the
+  ///    floor up behind them.
+  /// 2. The trigger level is `max(absoluteMinRms, echoFloor * margin)`.
+  /// 3. Loud frames must be SUSTAINED ([bargeInFrames] in a row) so a single
+  ///    click or a plosive from the speaker cannot interrupt the reply.
+  /// 4. Once triggered the decision LATCHES for the rest of the reply, so the
+  ///    forwarded audio never flickers and the server's native VAD sees a
+  ///    continuous user turn (it fires `speech_started` -> normal interruption).
+  bool _shouldForwardThroughGate(Uint8List micBlock) {
+    if (!bargeInEnabled) return false;
+    // LATCHED: forward real audio and NEVER adapt the floor — the user's own
+    // interruption speech must not ratchet the floor up behind them.
+    if (_bargeInLatched) return true;
+    final energy = pcm16Rms(micBlock);
+    final threshold = math.max(
+      bargeInAbsoluteMinRms,
+      echoFloor * bargeInMargin,
+    );
+    if (energy > threshold) {
+      // A speech candidate: it is ABOVE the trigger, so it is NOT echo. Fold
+      // nothing into the floor — adapting from these frames would raise the
+      // threshold on the first loud frame and a sustained utterance could
+      // never accumulate the consecutive frames it needs to latch.
+      _loudFrames++;
+      if (_loudFrames >= bargeInFrames) {
+        _bargeInLatched = true;
+        _loudFrames = 0;
+        return true;
+      }
+      return false;
+    }
+    // Below the trigger: this frame looks like speaker echo, so fold it into
+    // the adaptive floor. It also breaks any loud streak (not sustained).
+    _echoHistory.add(energy);
+    while (_echoHistory.length > echoFloorHistoryFrames) {
+      _echoHistory.removeAt(0);
+    }
+    _loudFrames = 0;
+    return false;
+  }
+
+  /// Clears the barge-in latch and the echo-floor history at a reply boundary.
+  void _resetBargeIn() {
+    _bargeInLatched = false;
+    _loudFrames = 0;
+    _echoHistory.clear();
   }
 
   /// Enters the gate; called whenever reply audio starts arriving.
@@ -423,6 +566,7 @@ class MuseRealtimeSession {
     _delegationGeneration++;
     _pendingPlaybackList.clear();
     _replyStreaming = false;
+    _resetBargeIn();
     // A partial user turn is over; the next delta starts a fresh transcript.
     _userPartial = '';
     await playback.stop();

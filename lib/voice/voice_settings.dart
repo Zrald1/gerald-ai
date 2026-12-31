@@ -21,6 +21,8 @@ class VoiceSettings {
     this.alwaysAllowTools = false,
     this.museRealtimeEnabled = false,
     this.museRealtimeBrain = defaultMuseRealtimeBrain,
+    this.museRealtimeVoiceId = defaultMuseRealtimeVoiceId,
+    this.museRealtimeBargeIn = true,
     this.sttProvider = defaultSttProvider,
     this.tinyAsrModelPack = defaultTinyAsrModelPack,
     this.tinyAsrLanguage = defaultTinyAsrLanguage,
@@ -212,6 +214,51 @@ class VoiceSettings {
   static const String museRealtimeBrainCustom = 'custom';
 
   static const String defaultMuseRealtimeBrain = museRealtimeBrainAuto;
+
+  /// Realtime voice id (`session.audio.output.voice`). Fixed per session: the
+  /// handshake is the only place it can be set, and an unknown id silently
+  /// falls back to `jade`, so only ids from the documented voice table are
+  /// offered. `anchor` is a deep, resolute masculine English (US) voice.
+  final String museRealtimeVoiceId;
+
+  /// Whether talking over Gerald's reply may interrupt it (energy-gated
+  /// barge-in). `false` keeps the pure half-duplex behaviour: the microphone
+  /// is silenced for the whole reply, so only Caps Lock can interrupt.
+  final bool museRealtimeBargeIn;
+
+  static const String defaultMuseRealtimeVoiceId = 'anchor';
+
+  /// Curated voice ids offered in the panel, all present in the documented
+  /// Muse Realtime Voice table (`Intermediate/.../muse_realtime_voice_spec.txt`
+  /// lines ~1070-1470), with the tone column as the label hint.
+  static const List<({String id, String label, String gender})>
+  museRealtimeVoiceOptions = [
+    (id: 'anchor', label: 'Deep, resolute', gender: 'M'),
+    (id: 'banner', label: 'Deep, resolute', gender: 'M'),
+    (id: 'basket', label: 'Low, calm', gender: 'M'),
+    (id: 'almanac', label: 'Mid-low, wise', gender: 'M'),
+    (id: 'autumn', label: 'Mid-range, warm', gender: 'M'),
+    (id: 'birch', label: 'Mid-range, earnest', gender: 'M'),
+    (id: 'amber', label: 'Nasal, warm', gender: 'M'),
+    (id: 'jade', label: 'Rounded, smooth (default)', gender: 'F'),
+    (id: 'river', label: 'Low, soothing', gender: 'F'),
+    (id: 'ink', label: 'Low, professional', gender: 'F'),
+  ];
+
+  /// Normalizes a persisted realtime voice id: lowercased, alphanumerics only.
+  /// Empty/garbage values fall back to [defaultMuseRealtimeVoiceId] so an
+  /// untouched or hand-edited value can never request an unknown voice.
+  static String normalizeMuseRealtimeVoiceId(String? value) {
+    final cleaned = (value ?? '').trim().toLowerCase().replaceAll(
+      RegExp(r'[^a-z0-9]'),
+      '',
+    );
+    if (cleaned.isEmpty) return defaultMuseRealtimeVoiceId;
+    for (final option in museRealtimeVoiceOptions) {
+      if (option.id == cleaned) return option.id;
+    }
+    return defaultMuseRealtimeVoiceId;
+  }
 
   /// Normalizes a persisted [museRealtimeBrain] onto one of `auto`, `meta`,
   /// `custom`. Missing/unknown values keep the `auto` default so an untouched
@@ -496,6 +543,8 @@ class VoiceSettings {
     bool? alwaysAllowTools,
     bool? museRealtimeEnabled,
     String? museRealtimeBrain,
+    String? museRealtimeVoiceId,
+    bool? museRealtimeBargeIn,
     String? sttProvider,
     String? tinyAsrModelPack,
     String? tinyAsrLanguage,
@@ -531,6 +580,10 @@ class VoiceSettings {
       museRealtimeBrain: museRealtimeBrain == null
           ? this.museRealtimeBrain
           : normalizeMuseRealtimeBrain(museRealtimeBrain),
+      museRealtimeVoiceId: museRealtimeVoiceId == null
+          ? this.museRealtimeVoiceId
+          : normalizeMuseRealtimeVoiceId(museRealtimeVoiceId),
+      museRealtimeBargeIn: museRealtimeBargeIn ?? this.museRealtimeBargeIn,
       sttProvider: sttProvider == null
           ? this.sttProvider
           : normalizeSttProvider(sttProvider),
@@ -599,6 +652,10 @@ class SecureVoiceSettingsStore implements VoiceSettingsStore {
   // preference, never a secret.
   static const String _museRealtimeBrainKey = 'gerald.muse.realtime_brain';
 
+  // Realtime voice id and barge-in toggle. Plain preferences, never secrets.
+  static const String _museRealtimeVoiceKey = 'gerald.muse.realtime_voice';
+  static const String _museRealtimeBargeInKey = 'gerald.muse.realtime_barge_in';
+
   // Local STT provider preferences. Plain strings, never secrets.
   static const String _sttProviderKey = 'gerald.stt.provider';
   static const String _tinyAsrModelPackKey = 'gerald.tinyasr.model_pack';
@@ -659,6 +716,8 @@ class SecureVoiceSettingsStore implements VoiceSettingsStore {
       // Appended last so the 0..26 indices above/below stay untouched.
       _storage.read(key: _museRealtimeEnabledKey),
       _storage.read(key: _museRealtimeBrainKey),
+      _storage.read(key: _museRealtimeVoiceKey),
+      _storage.read(key: _museRealtimeBargeInKey),
     ]);
     return VoiceSettings(
       assemblyAiApiKey: values[0] ?? '',
@@ -700,6 +759,10 @@ class SecureVoiceSettingsStore implements VoiceSettingsStore {
       customProviderModel: values[26]?.trim() ?? '',
       museRealtimeEnabled: _parseBoolOr(values[27], false),
       museRealtimeBrain: VoiceSettings.normalizeMuseRealtimeBrain(values[28]),
+      museRealtimeVoiceId: VoiceSettings.normalizeMuseRealtimeVoiceId(
+        values[29],
+      ),
+      museRealtimeBargeIn: _parseBoolOr(values[30], true),
     );
   }
 
@@ -792,6 +855,16 @@ class SecureVoiceSettingsStore implements VoiceSettingsStore {
         value: VoiceSettings.normalizeMuseRealtimeBrain(
           settings.museRealtimeBrain,
         ),
+      ),
+      _storage.write(
+        key: _museRealtimeVoiceKey,
+        value: VoiceSettings.normalizeMuseRealtimeVoiceId(
+          settings.museRealtimeVoiceId,
+        ),
+      ),
+      _storage.write(
+        key: _museRealtimeBargeInKey,
+        value: settings.museRealtimeBargeIn ? 'true' : 'false',
       ),
     ]);
   }

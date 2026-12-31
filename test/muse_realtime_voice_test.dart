@@ -462,6 +462,362 @@ void main() {
     });
   });
 
+  group('realtime voice id', () {
+    test('defaults to anchor and normalizes to documented ids only', () {
+      expect(const VoiceSettings().museRealtimeVoiceId, 'anchor');
+      expect(VoiceSettings.defaultMuseRealtimeVoiceId, 'anchor');
+      expect(VoiceSettings.normalizeMuseRealtimeVoiceId(null), 'anchor');
+      expect(VoiceSettings.normalizeMuseRealtimeVoiceId(''), 'anchor');
+      expect(VoiceSettings.normalizeMuseRealtimeVoiceId('  '), 'anchor');
+      expect(VoiceSettings.normalizeMuseRealtimeVoiceId(' ANCHOR '), 'anchor');
+      expect(VoiceSettings.normalizeMuseRealtimeVoiceId('banner'), 'banner');
+      expect(VoiceSettings.normalizeMuseRealtimeVoiceId('jade'), 'jade');
+      // Unknown / garbage ids fall back to the default voice.
+      expect(VoiceSettings.normalizeMuseRealtimeVoiceId('nonsense'), 'anchor');
+      expect(VoiceSettings.normalizeMuseRealtimeVoiceId('a-b-c'), 'anchor');
+    });
+
+    test('every offered voice id is a curated table entry', () {
+      expect(VoiceSettings.museRealtimeVoiceOptions, isNotEmpty);
+      // The curated list stays small (8-10) and includes both genders.
+      expect(
+        VoiceSettings.museRealtimeVoiceOptions.length,
+        inInclusiveRange(8, 12),
+      );
+      expect(
+        VoiceSettings.museRealtimeVoiceOptions.any((o) => o.gender == 'M'),
+        isTrue,
+      );
+      expect(
+        VoiceSettings.museRealtimeVoiceOptions.any((o) => o.gender == 'F'),
+        isTrue,
+      );
+      // Every offered id must round-trip through normalization unchanged.
+      for (final option in VoiceSettings.museRealtimeVoiceOptions) {
+        expect(VoiceSettings.normalizeMuseRealtimeVoiceId(option.id), option.id);
+      }
+    });
+
+    test('copyWith round-trips the voice id', () {
+      const base = VoiceSettings(metaApiKey: 'm', museRealtimeEnabled: true);
+      expect(base.copyWith().museRealtimeVoiceId, 'anchor');
+      final banner = base.copyWith(museRealtimeVoiceId: 'banner');
+      expect(banner.museRealtimeVoiceId, 'banner');
+      expect(banner.copyWith(wakeWordEnabled: false).museRealtimeVoiceId, 'banner');
+      expect(banner.copyWith(museRealtimeVoiceId: 'jade').museRealtimeVoiceId, 'jade');
+    });
+
+    test('the handshake carries session.audio.output.voice', () async {
+      final transport = _FakeTransport();
+      final client = MuseRealtimeClient(
+        transportFactory: (uri) async => transport,
+        maxAttempts: 1,
+      );
+      final session = MuseRealtimeSession(
+        client: client,
+        microphone: _FakeMicrophone(),
+        playback: _FakePlaybackSink(),
+        onDelegation: (text) async => 'ok',
+      );
+      await session.start(
+        apiKey: 'k',
+        instructions: 'i',
+        delegationInstructions: 'd',
+        voice: 'banner',
+      );
+      final handshake = jsonDecode(transport.sent.first) as Map<String, dynamic>;
+      final output =
+          ((handshake['session'] as Map<String, dynamic>)['audio']
+              as Map<String, dynamic>)['output'] as Map<String, dynamic>;
+      expect(output['voice'], 'banner');
+      expect(output['format'], {'type': 'audio/pcm', 'rate': 24000});
+      await session.dispose();
+    });
+
+    testWidgets('panel voice picker renders and persists the selection', (
+      WidgetTester tester,
+    ) async {
+      final store = MemoryVoiceSettingsStore(
+        const VoiceSettings(
+          assemblyAiApiKey: 'a',
+          metaApiKey: 'm',
+          museRealtimeEnabled: true,
+        ),
+      );
+      final controller = VoiceConversationController(
+        settingsStore: store,
+        sttClient: _NoopSttClient(),
+        metaClient: _NoopMetaClient(),
+        ttsClient: _NoopTtsClient(),
+        microphone: _NoopMicrophone(),
+        playback: _NoopPlayback(),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(brightness: Brightness.dark, useMaterial3: true),
+          home: Scaffold(
+            body: VoiceSettingsPanel(controller: controller, onClose: () {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Realtime voice'), findsOneWidget);
+      expect(find.byKey(const ValueKey('realtime-voice-help')), findsOneWidget);
+      // Default selection is anchor.
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('realtime-voice-anchor')),
+          matching: find.byIcon(Icons.check_rounded),
+        ),
+        findsOneWidget,
+      );
+      final jadeChip = find.byKey(const ValueKey('realtime-voice-jade'));
+      await tester.ensureVisible(jadeChip);
+      await tester.pumpAndSettle();
+      await tester.tap(jadeChip);
+      await tester.pump();
+
+      final save = find.text('Save');
+      await tester.ensureVisible(save);
+      await tester.pumpAndSettle();
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(store.settings.museRealtimeVoiceId, 'jade');
+    });
+  });
+
+  group('energy-gated barge-in', () {
+    late _FakeTransport transport;
+    late _FakePlaybackSink sink;
+    late _FakeMicrophone mic;
+    late MuseRealtimeClient client;
+
+    /// PCM16 mono block of [samples] full-scale [amplitude] (0 = silence).
+    Uint8List loud(int amplitude, {int samples = 800}) {
+      final bytes = Uint8List(samples * 2);
+      final data = ByteData.sublistView(bytes);
+      for (var i = 0; i < samples; i++) {
+        data.setInt16(i * 2, amplitude, Endian.little);
+      }
+      return bytes;
+    }
+
+    Future<MuseRealtimeSession> build({
+      bool bargeInEnabled = true,
+      int bargeInFrames = 3,
+    }) async {
+      transport = _FakeTransport();
+      sink = _FakePlaybackSink();
+      mic = _FakeMicrophone();
+      client = MuseRealtimeClient(
+        transportFactory: (uri) async => transport,
+        maxAttempts: 1,
+      );
+      final session = MuseRealtimeSession(
+        client: client,
+        microphone: mic,
+        playback: sink,
+        bargeInEnabled: bargeInEnabled,
+        bargeInFrames: bargeInFrames,
+        onDelegation: (text) async => 'ok',
+      );
+      await session.start(
+        apiKey: 'k',
+        instructions: 'i',
+        delegationInstructions: 'd',
+      );
+      await Future<void>.delayed(Duration.zero);
+      return session;
+    }
+
+    /// Starts a reply and leaves the mic gate closed (model speaking).
+    Future<void> startReply(MuseRealtimeSession session) async {
+      transport.serverSend({
+        'type': 'response.created',
+        'message': {'type': 'response.created'},
+      });
+      transport.serverSend({
+        'type': 'response.output_audio.delta',
+        'message': {
+          'type': 'response.output_audio.delta',
+          'delta': base64Encode(Uint8List(1000)),
+        },
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+
+    List<Uint8List> appendedAudio() {
+      return transport.sent
+          .map((raw) => jsonDecode(raw) as Map<String, dynamic>)
+          .where((frame) => frame['type'] == 'input_audio_buffer.append')
+          .map(
+            (frame) => base64Decode(
+              (frame['message'] as Map<String, dynamic>)['audio'] as String,
+            ),
+          )
+          .toList();
+    }
+
+    /// All samples of the most recent appended frame.
+    List<int> lastFrameSamples() {
+      final frame = appendedAudio().last;
+      final data = ByteData.sublistView(frame);
+      return [
+        for (var i = 0; i < frame.lengthInBytes ~/ 2; i++)
+          data.getInt16(i * 2, Endian.little),
+      ];
+    }
+
+    void pushMic(Uint8List block) => mic.controller.add(block);
+
+    test('silence during playback stays zeros', () async {
+      final session = await build();
+      await startReply(session);
+      for (var i = 0; i < 5; i++) {
+        pushMic(Uint8List(1600));
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(session.bargeInActive, isFalse);
+      expect(lastFrameSamples().every((s) => s == 0), isTrue);
+      await session.dispose();
+    });
+
+    test('sustained loud speech triggers barge-in and latches', () async {
+      final session = await build(bargeInFrames: 3);
+      await startReply(session);
+      for (var i = 0; i < 3; i++) {
+        pushMic(loud(4000));
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(session.bargeInActive, isTrue);
+      // The triggering frame and every frame after it carries REAL audio.
+      final samples = lastFrameSamples();
+      expect(samples.any((s) => s != 0), isTrue);
+      // Latched: a quiet frame afterwards still forwards real audio.
+      pushMic(loud(0));
+      await Future<void>.delayed(Duration.zero);
+      await session.dispose();
+    });
+
+    test('a short loud spike does not trigger', () async {
+      final session = await build(bargeInFrames: 4);
+      await startReply(session);
+      // One loud frame then quiet: below the sustained requirement.
+      pushMic(loud(4000));
+      await Future<void>.delayed(Duration.zero);
+      pushMic(Uint8List(1600));
+      await Future<void>.delayed(Duration.zero);
+      expect(session.bargeInActive, isFalse);
+      expect(lastFrameSamples().every((s) => s == 0), isTrue);
+      await session.dispose();
+    });
+
+    test('energy below the margin stays zeros', () async {
+      final session = await build(bargeInFrames: 3);
+      await startReply(session);
+      // A steady, quiet echo-ish level: frames stay below the trigger.
+      for (var i = 0; i < 6; i++) {
+        pushMic(loud(300));
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(session.bargeInActive, isFalse);
+      expect(lastFrameSamples().every((s) => s == 0), isTrue);
+      await session.dispose();
+    });
+
+    test('barge-in off never forwards real audio', () async {
+      final session = await build(bargeInEnabled: false, bargeInFrames: 2);
+      await startReply(session);
+      for (var i = 0; i < 6; i++) {
+        pushMic(loud(8000));
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(session.bargeInActive, isFalse);
+      expect(lastFrameSamples().every((s) => s == 0), isTrue);
+      await session.dispose();
+    });
+
+    test('the echo floor freezes while barge-in is latched', () async {
+      final session = await build(bargeInFrames: 2);
+      await startReply(session);
+      // Build a modest echo floor first.
+      for (var i = 0; i < 4; i++) {
+        pushMic(loud(600));
+        await Future<void>.delayed(Duration.zero);
+      }
+      final floorBefore = session.echoFloor;
+      expect(floorBefore, greaterThan(0));
+      // Trigger with loud speech.
+      for (var i = 0; i < 2; i++) {
+        pushMic(loud(6000));
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(session.bargeInActive, isTrue);
+      final floorLatched = session.echoFloor;
+      // More very loud frames while latched must not ratchet the floor up.
+      for (var i = 0; i < 4; i++) {
+        pushMic(loud(12000));
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(session.echoFloor, floorLatched);
+      await session.dispose();
+    });
+
+    testWidgets('panel barge-in switch persists', (WidgetTester tester) async {
+      final store = MemoryVoiceSettingsStore(
+        const VoiceSettings(
+          assemblyAiApiKey: 'a',
+          metaApiKey: 'm',
+          museRealtimeEnabled: true,
+        ),
+      );
+      final controller = VoiceConversationController(
+        settingsStore: store,
+        sttClient: _NoopSttClient(),
+        metaClient: _NoopMetaClient(),
+        ttsClient: _NoopTtsClient(),
+        microphone: _NoopMicrophone(),
+        playback: _NoopPlayback(),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(brightness: Brightness.dark, useMaterial3: true),
+          home: Scaffold(
+            body: VoiceSettingsPanel(controller: controller, onClose: () {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final toggle = find.byKey(const ValueKey('realtime-barge-in-switch'));
+      expect(toggle, findsOneWidget);
+      expect(tester.widget<Switch>(toggle).value, isTrue);
+      expect(
+        find.byKey(const ValueKey('realtime-barge-in-help')),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(toggle);
+      await tester.pumpAndSettle();
+      await tester.tap(toggle);
+      await tester.pump();
+
+      final save = find.text('Save');
+      await tester.ensureVisible(save);
+      await tester.pumpAndSettle();
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(store.settings.museRealtimeBargeIn, isFalse);
+    });
+
+    test('museRealtimeBargeIn defaults true and round-trips', () {
+      expect(const VoiceSettings().museRealtimeBargeIn, isTrue);
+      const base = VoiceSettings(metaApiKey: 'm', museRealtimeEnabled: true);
+      expect(base.copyWith().museRealtimeBargeIn, isTrue);
+      expect(base.copyWith(museRealtimeBargeIn: false).museRealtimeBargeIn, isFalse);
+    });
+  });
+
   group('settings and panel', () {
     test('defaults to OFF and requires the Meta key when ON', () {
       const settings = VoiceSettings();

@@ -1090,6 +1090,7 @@ class VoiceConversationController extends ChangeNotifier {
         client: MuseRealtimeClient(),
         microphone: microphone,
         playback: VoicePlaybackChunkSink(playback),
+        bargeInEnabled: _settings.museRealtimeBargeIn,
         onDelegation: _runRealtimeDelegation,
         onPhaseChanged: (next) {
           if (_disposed || _phase == next) return;
@@ -1126,9 +1127,14 @@ class VoiceConversationController extends ChangeNotifier {
     }
     assert(created == null || identical(session, _realtimeSession));
     await session.start(
+      // The realtime VOICE socket is a Meta service: always the Meta key.
       apiKey: _settings.metaApiKey,
       instructions: buildGeraldSystemPrompt(),
       delegationInstructions: await _realtimeDelegationInstructions(),
+      // Voice is fixed per session (`session.audio.output.voice`).
+      voice: VoiceSettings.normalizeMuseRealtimeVoiceId(
+        _settings.museRealtimeVoiceId,
+      ),
     );
     if (generation != _playbackGeneration) {
       await session.stop();
