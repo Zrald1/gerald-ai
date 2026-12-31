@@ -101,6 +101,15 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
   bool _approvalTouchedByUser = false;
   bool _wakeWordEnabled = false;
 
+  /// Muse Realtime Voice opt-in (speech-to-speech). Only offered once a Meta
+  /// API key is entered, because the mode cannot connect without one.
+  bool _museRealtimeEnabled = false;
+  bool _museRealtimeTouchedByUser = false;
+
+  /// Delegation-brain selector for realtime mode: `auto` / `meta` / `custom`.
+  String _museRealtimeBrain = VoiceSettings.defaultMuseRealtimeBrain;
+  bool _museRealtimeBrainTouchedByUser = false;
+
   /// Selected AssemblyAI voice mode, always one of
   /// [VoiceSettings.assemblyVoiceAutoLanguage] / [VoiceSettings.assemblyVoiceManual].
   late String _assemblyVoiceMode;
@@ -136,6 +145,10 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
     final settings = widget.controller.settings;
     _loadedSettings = settings;
     _alwaysAllowTools = settings.alwaysAllowTools;
+    _museRealtimeEnabled = settings.museRealtimeEnabled;
+    _museRealtimeBrain = VoiceSettings.normalizeMuseRealtimeBrain(
+      settings.museRealtimeBrain,
+    );
     _wakeWordEnabled = settings.wakeWordEnabled;
     _assemblyVoiceMode = VoiceSettings.normalizeAssemblyVoiceMode(
       settings.assemblyVoiceMode,
@@ -188,7 +201,15 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
     );
     // The sensitivity field drives a live "effective value" readout.
     _wakeThresholdController.addListener(_onThresholdEdited);
+    // The Muse Realtime section is only offered while a Meta key exists, so
+    // typing/clearing the key must rebuild the panel.
+    _metaKeyController.addListener(_onMetaKeyEdited);
     _load();
+  }
+
+  void _onMetaKeyEdited() {
+    if (!mounted) return;
+    setState(() {});
   }
 
   void _onThresholdEdited() {
@@ -235,6 +256,14 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
         if (!_approvalTouchedByUser) {
           _alwaysAllowTools = settings.alwaysAllowTools;
         }
+        if (!_museRealtimeTouchedByUser) {
+          _museRealtimeEnabled = settings.museRealtimeEnabled;
+        }
+        if (!_museRealtimeBrainTouchedByUser) {
+          _museRealtimeBrain = VoiceSettings.normalizeMuseRealtimeBrain(
+            settings.museRealtimeBrain,
+          );
+        }
         if (!_wakeTouchedByUser) {
           _wakeWordEnabled = settings.wakeWordEnabled;
           _wakeWord = normalizeWakePhraseLabel(settings.wakeWord);
@@ -271,6 +300,7 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
   @override
   void dispose() {
     _wakeThresholdController.removeListener(_onThresholdEdited);
+    _metaKeyController.removeListener(_onMetaKeyEdited);
     _assemblyKeyController.dispose();
     _metaKeyController.dispose();
     _modelController.dispose();
@@ -337,6 +367,8 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
           customProviderApiKey: _customKeyController.text.trim(),
           customProviderModel: _customModelController.text.trim(),
           alwaysAllowTools: _alwaysAllowTools,
+          museRealtimeEnabled: _museRealtimeEnabled,
+          museRealtimeBrain: _museRealtimeBrain,
           wakeWordEnabled: _wakeWordEnabled,
           // An untouched persisted phrase (e.g. a legacy "hey gerald") is kept
           // verbatim; a phrase the user picked is already a bundled label.
@@ -368,6 +400,18 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
   /// provider only.
   ///
   /// Meta is the default and stays byte-identical; the other three are
+  /// Fills the OpenAI-compatible slot (the same base URL / model fields the
+  /// Nebius provider resolves through) with Nebius's documented defaults, but
+  /// ONLY when the field is empty: a value the user typed is never clobbered.
+  void _prefillNebiusSlotIfEmpty() {
+    if (_customBaseUrlController.text.trim().isEmpty) {
+      _customBaseUrlController.text = VoiceSettings.nebiusDefaultBaseUrl;
+    }
+    if (_customModelController.text.trim().isEmpty) {
+      _customModelController.text = VoiceSettings.nebiusDefaultModel;
+    }
+  }
+
   /// explicit opt-ins. Keys are always secret fields (`obscureText`) and are
   /// persisted only through the secure store — never rendered back in a log,
   /// a message or an activity string.
@@ -376,6 +420,7 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
     final isOpenAi = _mainProvider == VoiceSettings.mainProviderOpenAi;
     final isAnthropic = _mainProvider == VoiceSettings.mainProviderAnthropic;
     final isCustom = _mainProvider == VoiceSettings.mainProviderCustom;
+    final isNebius = _mainProvider == VoiceSettings.mainProviderNebius;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -413,6 +458,16 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
                     onTap: () => setState(() {
                       _mainProvider = VoiceSettings.mainProviderAnthropic;
                       _mainProviderTouchedByUser = true;
+                    }),
+                  ),
+                  _PhraseChip(
+                    key: const ValueKey('main-provider-nebius'),
+                    title: 'Nebius (DeepSeek)',
+                    selected: isNebius,
+                    onTap: () => setState(() {
+                      _mainProvider = VoiceSettings.mainProviderNebius;
+                      _mainProviderTouchedByUser = true;
+                      _prefillNebiusSlotIfEmpty();
                     }),
                   ),
                   _PhraseChip(
@@ -479,27 +534,35 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
             hint: '${VoiceSettings.defaultAnthropicMaxTokens}',
           ),
         ],
-        if (isCustom) ...[
+        if (isCustom || isNebius) ...[
           const SizedBox(height: 8),
           _PlainField(
             key: const ValueKey('custom-provider-base-url-field'),
             controller: _customBaseUrlController,
-            label: 'Custom base URL (OpenAI-compatible)',
-            hint: 'https://openrouter.ai/api/v1',
+            label: isNebius
+                ? 'Nebius base URL (OpenAI-compatible)'
+                : 'Custom base URL (OpenAI-compatible)',
+            hint: isNebius
+                ? VoiceSettings.nebiusDefaultBaseUrl
+                : 'https://openrouter.ai/api/v1',
           ),
           const SizedBox(height: 8),
           _PlainField(
             key: const ValueKey('custom-provider-model-field'),
             controller: _customModelController,
-            label: 'Custom model',
-            hint: 'openai/gpt-6.2-sol',
+            label: isNebius ? 'Nebius model' : 'Custom model',
+            hint: isNebius
+                ? VoiceSettings.nebiusDefaultModel
+                : 'openai/gpt-6.2-sol',
           ),
           const SizedBox(height: 8),
           _SecretField(
             key: const ValueKey('custom-provider-key-field'),
             controller: _customKeyController,
-            label: 'Custom API key',
-            hint: 'Blank for local endpoints that need no key',
+            label: isNebius ? 'Nebius API key' : 'Custom API key',
+            hint: isNebius
+                ? 'Key from tokenfactory.nebius.com'
+                : 'Blank for local endpoints that need no key',
           ),
         ],
       ],
@@ -654,6 +717,127 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
                 'lower = more eager)',
                 key: const ValueKey('wake-threshold-effective'),
                 style: const TextStyle(color: Color(0xFF6E8199), fontSize: 10, height: 1.25),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Muse Realtime Voice opt-in group.
+  ///
+  /// Rendered only when a Meta API key is present: the mode connects to the
+  /// Meta realtime socket with that key, so offering the toggle without it
+  /// would only produce a failing turn. While it is ON the realtime model is
+  /// the speech-to-text AND the voice, i.e. AssemblyAI is bypassed; local
+  /// tools, approvals and the agent loop are unchanged (client-side
+  /// delegation).
+  Widget _buildMuseRealtimeSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Muse Realtime Voice',
+                    style: TextStyle(
+                      color: Color(0xFF9FB3C8),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    'Speech-to-speech. While on it replaces AssemblyAI '
+                    'speech-to-text and text-to-speech; tools and approvals '
+                    'stay the same. The mic is muted while Gerald speaks '
+                    '(no talk-over barge-in; press Caps Lock to interrupt).',
+                    key: ValueKey('muse-realtime-help'),
+                    style: TextStyle(
+                      color: Color(0xFF6E8199),
+                      fontSize: 10,
+                      height: 1.25,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Switch(
+              key: const ValueKey('muse-realtime-switch'),
+              value: _museRealtimeEnabled,
+              onChanged: (value) => setState(() {
+                _museRealtimeEnabled = value;
+                _museRealtimeTouchedByUser = true;
+              }),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        // Which brain executes DELEGATED work (the agent turn + its tools).
+        // The realtime voice transport itself always uses the Meta key.
+        _FieldShell(
+          label: 'Realtime brain',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  // Labels are deliberately short (<= 14 chars): the panel is
+                  // only 334 px wide and the explanatory text lives in the hint
+                  // line below, never inside a chip. It is NOT bare "Auto": that
+                  // collides with the TinyASR language "Auto" chip, which sits
+                  // in the same panel and is matched by label in the tests.
+                  _PhraseChip(
+                    key: const ValueKey('realtime-brain-auto'),
+                    title: 'Auto (main)',
+                    selected:
+                        _museRealtimeBrain == VoiceSettings.museRealtimeBrainAuto,
+                    onTap: () => setState(() {
+                      _museRealtimeBrain = VoiceSettings.museRealtimeBrainAuto;
+                      _museRealtimeBrainTouchedByUser = true;
+                    }),
+                  ),
+                  _PhraseChip(
+                    key: const ValueKey('realtime-brain-meta'),
+                    title: 'Ember 1.1',
+                    selected:
+                        _museRealtimeBrain == VoiceSettings.museRealtimeBrainMeta,
+                    onTap: () => setState(() {
+                      _museRealtimeBrain = VoiceSettings.museRealtimeBrainMeta;
+                      _museRealtimeBrainTouchedByUser = true;
+                    }),
+                  ),
+                  _PhraseChip(
+                    key: const ValueKey('realtime-brain-custom'),
+                    title: 'Custom / Nebius',
+                    selected: _museRealtimeBrain ==
+                        VoiceSettings.museRealtimeBrainCustom,
+                    onTap: () => setState(() {
+                      _museRealtimeBrain = VoiceSettings.museRealtimeBrainCustom;
+                      _museRealtimeBrainTouchedByUser = true;
+                    }),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Tool execution brain for realtime mode. Auto follows the main '
+                'provider. Nebius: pick Nebius (DeepSeek) as provider, paste '
+                'your key, then choose Custom / Nebius here.',
+                key: ValueKey('realtime-brain-help'),
+                style: TextStyle(
+                  color: Color(0xFF6E8199),
+                  fontSize: 10,
+                  height: 1.25,
+                ),
               ),
             ],
           ),
@@ -906,6 +1090,12 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
                   _buildSttProviderSection(),
                   const SizedBox(height: 10),
                   _buildMainProviderSection(),
+                  // Only offered once a Meta API key exists (typed here or
+                  // already persisted).
+                  if (_metaKeyController.text.trim().isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    _buildMuseRealtimeSection(),
+                  ],
                   const SizedBox(height: 10),
                   _SecretField(
                     controller: _assemblyKeyController,
@@ -1065,12 +1255,21 @@ class _PhraseChip extends StatelessWidget {
                 const Icon(Icons.check_rounded, size: 13, color: Color(0xFF65E8FF)),
                 const SizedBox(width: 4),
               ],
-              Text(
-                title,
-                style: TextStyle(
-                  color: selected ? const Color(0xFFEAF6FF) : const Color(0xFF9FB3C8),
-                  fontSize: 11,
-                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+              // A chip label must never overflow the panel: a Wrap gives the
+              // chip the full row width as its max constraint, but a single
+              // label wider than that would blow out the Row. Flexible makes
+              // the label take whatever is left and ellipsize instead.
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: selected ? const Color(0xFFEAF6FF) : const Color(0xFF9FB3C8),
+                    fontSize: 11,
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                  ),
                 ),
               ),
             ],

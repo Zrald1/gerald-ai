@@ -141,6 +141,34 @@ ResolvedMainProvider resolveMainAgentProvider(
     );
   }
 
+  if (id == VoiceSettings.mainProviderNebius) {
+    // Nebius Token Factory is OpenAI-compatible Chat Completions: reuse the
+    // exactly same adapter, with the preset base URL and model defaults so the
+    // user only pastes a key. Both stay editable through the custom slot's
+    // fields only when the user picks Custom; for Nebius the presets are the
+    // documented endpoint and model.
+    final key = settings.customProviderApiKey.trim();
+    final baseUrl = settings.customProviderBaseUrl.trim().isEmpty
+        ? VoiceSettings.nebiusDefaultBaseUrl
+        : settings.customProviderBaseUrl.trim();
+    final model = settings.customProviderModel.trim().isEmpty
+        ? VoiceSettings.nebiusDefaultModel
+        : settings.customProviderModel.trim();
+    if (key.isEmpty) {
+      return meta('Nebius selected but no Nebius API key set');
+    }
+    return ResolvedMainProvider(
+      kind: MainProviderKind.custom,
+      adapter: adapterFactory(
+        MainProviderKind.custom,
+        baseUrl: baseUrl,
+        anthropicMaxTokens: settings.anthropicMaxTokens,
+      ),
+      apiKey: key,
+      model: model,
+    );
+  }
+
   if (id == VoiceSettings.mainProviderCustom) {
     final baseUrl = settings.customProviderBaseUrl.trim();
     final model = settings.customProviderModel.trim();
@@ -167,6 +195,125 @@ ResolvedMainProvider resolveMainAgentProvider(
   return meta(null);
 }
 
+/// Resolves the DELEGATION brain for Muse Realtime Voice mode.
+///
+/// The realtime voice transport always speaks to Meta (it is a Meta service);
+/// this only decides which provider runs the delegated agent turn and its
+/// tools. `'auto'` follows the configured main provider exactly as
+/// [resolveMainAgentProvider] does; `'meta'` forces Meta; `'custom'` forces the
+/// configured OpenAI-compatible slot (the Custom provider settings, which is
+/// where the Nebius preset writes its base URL/model/key).
+ResolvedMainProvider resolveMuseRealtimeBrainProvider(
+  VoiceSettings settings, {
+  MainProviderAdapterFactory adapterFactory = _defaultAdapterFactory,
+}) {
+  final brain = VoiceSettings.normalizeMuseRealtimeBrain(
+    settings.museRealtimeBrain,
+  );
+  if (brain == VoiceSettings.museRealtimeBrainMeta) {
+    final model = settings.metaModel.trim().isEmpty
+        ? VoiceSettings.defaultMetaModel
+        : settings.metaModel.trim();
+    return ResolvedMainProvider(
+      kind: MainProviderKind.meta,
+      adapter: adapterFactory(
+        MainProviderKind.meta,
+        baseUrl: metaBaseUrl,
+        anthropicMaxTokens: settings.anthropicMaxTokens,
+      ),
+      apiKey: settings.metaApiKey.trim(),
+      model: model,
+    );
+  }
+  if (brain == VoiceSettings.museRealtimeBrainCustom) {
+    final baseUrl = settings.customProviderBaseUrl.trim();
+    final model = settings.customProviderModel.trim();
+    // An unfilled OpenAI-compatible slot falls back to following the main
+    // provider rather than sending a request to nowhere.
+    if (baseUrl.isEmpty || model.isEmpty) {
+      return resolveMainAgentProvider(
+        settings,
+        adapterFactory: adapterFactory,
+      );
+    }
+    return ResolvedMainProvider(
+      kind: MainProviderKind.custom,
+      adapter: adapterFactory(
+        MainProviderKind.custom,
+        baseUrl: baseUrl,
+        anthropicMaxTokens: settings.anthropicMaxTokens,
+      ),
+      apiKey: settings.customProviderApiKey.trim(),
+      model: model,
+    );
+  }
+  return resolveMainAgentProvider(settings, adapterFactory: adapterFactory);
+}
+
+/// Humanized display name for a provider model id, for status surfaces.
+///
+/// Only the LAST path segment is shown (never the org prefix, so
+/// `deepseek-ai/DeepSeek-V4.1-Flash-1214-fast` never renders as
+/// `deepseek-ai/…`), `-`/`_` turn into spaces, a trailing `-fast` noise suffix
+/// is dropped, and a LONE trailing digit segment after a word
+/// (`…-Flash-1214`) is treated as an id/date suffix and dropped.
+///
+/// Version digits are meaningful and stay: a trailing run of digit segments
+/// (`claude-sonnet-5-6` → `claude sonnet 5 6`) and dotted versions
+/// (`muse-ember-1.1`, `gpt-6.2-sol`) are preserved verbatim, because
+/// "Sonnet 5.6" and "Sonnet 4.5" are different models to a technical user.
+/// Deliberately minimal: it is a label, not an id parser.
+String modelDisplayName(String model) {
+  var text = model.trim();
+  if (text.isEmpty) return '';
+  final slash = text.lastIndexOf('/');
+  if (slash >= 0 && slash + 1 < text.length) {
+    text = text.substring(slash + 1);
+  }
+  final parts = text.split('-').where((part) => part.isNotEmpty).toList();
+  // Drop trailing "-fast" noise suffixes ("…-Flash-1214-fast").
+  while (parts.length > 1 && parts.last.toLowerCase() == 'fast') {
+    parts.removeLast();
+  }
+  // A trailing RUN of digit-only segments is a version ("5-6" = 5.6): keep it.
+  // A LONE trailing digit segment after a word ("Flash-1214") is a build/date
+  // suffix: drop it.
+  if (parts.length > 1) {
+    var runStart = parts.length;
+    while (runStart > 0 &&
+        RegExp(r'^[0-9]+$').hasMatch(parts[runStart - 1])) {
+      runStart--;
+    }
+    final runLength = parts.length - runStart;
+    if (runLength == 1 && runStart > 0) {
+      parts.removeLast();
+    }
+  }
+  return parts.join(' ').replaceAll('_', ' ').trim();
+}
+
+/// Persistent "thinking" label for [settings], resolved through the SAME path
+/// execution uses (so the label can never drift from the real provider).
+///
+/// In realtime mode it reports the resolved BRAIN
+/// ([resolveMuseRealtimeBrainProvider]) rather than the main provider: the
+/// voice transport is always Meta, but the brain doing the work may be Nebius.
+/// A provider that falls back to Meta (missing key) says Ember, because that
+/// IS what is thinking.
+String thinkingProviderLabel(
+  VoiceSettings settings, {
+  MainProviderAdapterFactory adapterFactory = _defaultAdapterFactory,
+}) {
+  final resolved = settings.usesMuseRealtime
+      ? resolveMuseRealtimeBrainProvider(
+          settings,
+          adapterFactory: adapterFactory,
+        )
+      : resolveMainAgentProvider(settings, adapterFactory: adapterFactory);
+  final name = modelDisplayName(resolved.model);
+  return name.isEmpty ? '' : 'Thinking with $name…';
+}
+
 /// Canonical provider base URLs. Meta's is the same one
 /// `SubAgentProviderConfig.metaBaseUrl` pins.
 const String metaBaseUrl = 'https://api.meta.ai/v1';
@@ -184,9 +331,13 @@ class MainAgentProviderRouter implements LlmProviderAdapter {
     required VoiceSettings Function() settings,
     MainProviderAdapterFactory? adapterFactory,
     void Function(String message)? log,
+    VoiceSettings Function()? realtimeBrainSettings,
   }) : _settings = settings,
        _adapterFactory = adapterFactory ?? _defaultAdapterFactory,
-       _log = log ?? debugPrint;
+       _log = log ?? debugPrint,
+       realtimeBrainSettings = realtimeBrainSettings {
+    // Field initialized through the initializer list above.
+  }
 
   final VoiceSettings Function() _settings;
   final MainProviderAdapterFactory _adapterFactory;
@@ -229,8 +380,29 @@ class MainAgentProviderRouter implements LlmProviderAdapter {
     );
   }
 
+  /// Muse Realtime Voice delegation-brain override.
+  ///
+  /// `null` means "no override" (the normal main-provider resolution). When
+  /// set, [VoiceSettings.museRealtimeBrain] decides the brain for delegated
+  /// work: `auto` follows the main provider, `meta` forces Meta, `custom`
+  /// forces the configured OpenAI-compatible slot.
+  final VoiceSettings Function()? realtimeBrainSettings;
+
   /// Resolved provider for [settings].
   ResolvedMainProvider _resolve(VoiceSettings settings) {
+    final brainSettings = realtimeBrainSettings;
+    if (brainSettings != null) {
+      final brain = VoiceSettings.normalizeMuseRealtimeBrain(
+        brainSettings().museRealtimeBrain,
+      );
+      if (brain == VoiceSettings.museRealtimeBrainMeta ||
+          brain == VoiceSettings.museRealtimeBrainCustom) {
+        return resolveMuseRealtimeBrainProvider(
+          settings,
+          adapterFactory: _cachedFactory,
+        );
+      }
+    }
     return resolveMainAgentProvider(settings, adapterFactory: _cachedFactory);
   }
 

@@ -24,6 +24,9 @@ import 'assemblyai_tts_client.dart';
 import 'audio_playback_service.dart';
 import 'meta_model_client.dart';
 import 'microphone_capture_service.dart';
+import 'muse_realtime_audio.dart';
+import 'muse_realtime_client.dart';
+import 'muse_realtime_session.dart';
 import 'pcm_chunker.dart';
 import 'voice_settings.dart';
 import 'wake_listener_failure.dart';
@@ -198,7 +201,9 @@ class VoiceConversationController extends ChangeNotifier {
     DateTime Function()? wakeClock,
     SubAgentManager? subAgentManager,
     Duration? subAgentPollInterval,
-  }) : subAgentManager = subAgentManager,
+    MuseRealtimeSession? museRealtimeSession,
+  }) : _injectedRealtimeSession = museRealtimeSession,
+       subAgentManager = subAgentManager,
        _subAgentPollInterval = subAgentPollInterval ?? kSubAgentProgressPoll,
        settingsStore = settingsStore ?? SecureVoiceSettingsStore(),
        _wakeClock = wakeClock ?? DateTime.now,
@@ -220,6 +225,11 @@ class VoiceConversationController extends ChangeNotifier {
     _speechPositionSub = this.playback.positions.listen(_handleSpeechPosition);
     _speechDurationSub = this.playback.durations.listen(_handleSpeechDuration);
     _playbackCompletionSub = this.playback.completions.listen((_) {
+      // REALTIME MODE: playback completions are PER CHUNK and continuous, so
+      // they must NEVER end the conversation (that would tear down the billed
+      // socket in the middle of a reply). The realtime session owns its own
+      // lifecycle; only cancel / toggle-off / shutdown ends it.
+      if (_settings.usesMuseRealtime) return;
       if (_phase == VoicePhase.speaking) {
         _phase = VoicePhase.idle;
         _resetSpeechProgress();
@@ -336,6 +346,11 @@ class VoiceConversationController extends ChangeNotifier {
       _injectedProviderAdapter ??
       (_mainProviderRouter ??= MainAgentProviderRouter(
         settings: () => _settings,
+        // Only consulted while Muse Realtime Voice mode is active: picks the
+        // provider that executes delegated work (the realtime voice transport
+        // itself always uses the Meta key).
+        realtimeBrainSettings: () =>
+            _settings.usesMuseRealtime ? _settings : const VoiceSettings(),
       ));
 
   final ToolApprovalCoordinator? approvalCoordinator;
@@ -352,6 +367,20 @@ class VoiceConversationController extends ChangeNotifier {
   final GeraldContextService? contextService;
 
   final AgentToolLoop? _injectedToolLoop;
+
+  /// Test seam: a fake Muse Realtime session. When null and the mode is ON,
+  /// the controller builds a real one on first use (see [realtimeSession]).
+  final MuseRealtimeSession? _injectedRealtimeSession;
+
+  MuseRealtimeSession? _realtimeSession;
+
+  /// Active Muse Realtime session, created lazily on the first realtime turn.
+  MuseRealtimeSession? get realtimeSession =>
+      _injectedRealtimeSession ?? _realtimeSession;
+
+  /// True when the current settings select Muse Realtime Voice. The whole
+  /// AssemblyAI STT+TTS branch below stays untouched when this is false.
+  bool get usesMuseRealtime => _settings.usesMuseRealtime;
 
   /// Owner of the worker sub-agents behind `delegate_*`, or `null` when
   /// delegation is not wired (voice-only fallback, most unit tests).
@@ -546,6 +575,13 @@ class VoiceConversationController extends ChangeNotifier {
   String get errorMessage => _errorMessage;
   String get toolActivity => _toolActivity;
   bool get hasToolLoop => _effectiveToolLoop != null;
+
+  /// "Thinking with <model>…" for the CURRENT provider/brain.
+  ///
+  /// Resolved through the same path execution uses, so the status line can
+  /// never drift from the provider that is actually thinking: realtime mode
+  /// reports the resolved delegation brain, and a Meta fallback reads Ember.
+  String get thinkingStatusTitle => thinkingProviderLabel(_settings);
 
   /// True while a voice turn is actually live, which can outlast the phase: a
   /// tool loop awaiting a slow tool may already be reported `idle`, and a
@@ -825,6 +861,17 @@ class VoiceConversationController extends ChangeNotifier {
       _wakeRetryTimer?.cancel();
       _wakeRetryTimer = null;
     }
+    // Turning the realtime mode OFF is a legal realtime teardown: end the
+    // session so the AssemblyAI pipeline (or nothing) takes over cleanly.
+    if (previous.usesMuseRealtime && !settings.usesMuseRealtime) {
+      final realtime = realtimeSession;
+      if (realtime != null && realtime.isRunning) {
+        await _boundedCleanup(realtime.stop());
+      }
+      if (_phase == VoicePhase.listening || _phase == VoicePhase.speaking) {
+        _phase = VoicePhase.idle;
+      }
+    }
     if (_phase == VoicePhase.error) {
       _phase = VoicePhase.idle;
       _errorMessage = '';
@@ -880,16 +927,38 @@ class VoiceConversationController extends ChangeNotifier {
       // The loaded settings may have disabled wake mode or changed the
       // threshold; keep the listener config in sync before deciding anything.
       _pushWakeConfig();
-      // Local TinyASR needs no speech API key; the Meta key is still required
-      // for the reply. Cloud STT keeps the documented two-key gate.
+      // Local TinyASR needs no speech API key; the reply brain still needs its
+      // own credential. Cloud STT keeps the documented AssemblyAI key gate.
       final requiresAssemblyStt =
           _settings.sttProvider != VoiceSettings.sttProviderTinyAsr;
-      if (!_settings.hasMetaKey ||
-          (requiresAssemblyStt && !_settings.hasAssemblyAiKey)) {
+      // Muse Realtime Voice mode: the realtime model IS the STT and the TTS,
+      // so the AssemblyAI/TinyASR connect and the local mic pump are bypassed
+      // entirely. The realtime SOCKET is a Meta service, so it always needs the
+      // Meta key — whatever provider runs the delegated work.
+      if (_settings.usesMuseRealtime) {
+        if (!_settings.hasMetaKey) {
+          throw StateError(
+            'Add the Meta API key in settings (Ctrl+1) to use Muse Realtime '
+            'Voice (the voice itself is a Meta service).',
+          );
+        }
+        await _startRealtimeSession(generation);
+        return;
+      }
+      // PROVIDER NEUTRALITY: resolve the brain FIRST and gate on the credential
+      // the RESOLVED provider needs — never on Meta specifically. A Nebius /
+      // OpenAI / Anthropic / Custom user must be able to run voice without any
+      // Meta key, and the error must name the provider they actually selected.
+      final brain = resolveMainAgentProvider(_settings);
+      if (brain.apiKey.trim().isEmpty) {
+        throw StateError(_missingBrainKeyMessage(_settings));
+      }
+      if (requiresAssemblyStt && !_settings.hasAssemblyAiKey) {
         throw StateError(
-          requiresAssemblyStt
+          brain.kind == MainProviderKind.meta
               ? 'Add both the AssemblyAI and Meta API keys in settings (Ctrl+1) before using voice.'
-              : 'Add the Meta API key in settings (Ctrl+1) before using voice.',
+              : 'Add the AssemblyAI API key in settings (Ctrl+1) for cloud '
+                    'speech-to-text (or pick TinyASR local).',
         );
       }
 
@@ -951,9 +1020,189 @@ class VoiceConversationController extends ChangeNotifier {
     }
   }
 
+  /// Runs ONE provider turn through the RESOLVED brain adapter (no tool loop
+  /// wired). Meta keeps the injected [metaClient] so existing Meta tests are
+  /// byte-identical; every other provider goes through its real adapter.
+  Future<String> _completeWithResolvedBrain(
+    ResolvedMainProvider brain, {
+    required List<VoiceChatMessage> messages,
+  }) async {
+    if (brain.kind == MainProviderKind.meta) {
+      return metaClient.complete(
+        apiKey: brain.apiKey.isEmpty ? _settings.metaApiKey : brain.apiKey,
+        model: brain.model,
+        reasoningEffort: _settings.reasoningEffort,
+        messages: messages,
+      );
+    }
+    final turn = await brain.adapter.completeTurn(
+      apiKey: brain.apiKey,
+      model: brain.model,
+      reasoningEffort: _settings.reasoningEffort,
+      messages: messages,
+      tools: const <AgentToolSpec>[],
+    );
+    return turn.content;
+  }
+
+  /// Error text for a brain that resolved to NO credential.
+  ///
+  /// Names the provider the user actually selected, so a Nebius user is never
+  /// told to add a Meta key. When Meta is the selection (or a fallback that was
+  /// triggered by a missing key of another provider) the message still points
+  /// at the right settings field.
+  static String _missingBrainKeyMessage(VoiceSettings settings) {
+    final id = VoiceSettings.normalizeMainProvider(settings.mainProvider);
+    if (id == VoiceSettings.mainProviderNebius) {
+      final key = settings.customProviderApiKey.trim();
+      if (key.isEmpty) {
+        return 'Add your Nebius API key in settings (Ctrl+1) or switch provider.';
+      }
+    }
+    if (id == VoiceSettings.mainProviderOpenAi) {
+      return 'Add your OpenAI API key in settings (Ctrl+1) or switch provider.';
+    }
+    if (id == VoiceSettings.mainProviderAnthropic) {
+      return 'Add your Anthropic API key in settings (Ctrl+1) or switch provider.';
+    }
+    if (id == VoiceSettings.mainProviderCustom) {
+      return 'Add your custom provider API key, base URL and model in settings '
+          '(Ctrl+1) or switch provider.';
+    }
+    return 'Add the Meta API key in settings (Ctrl+1) before using voice.';
+  }
+
+  /// Opens (or reuses) the Muse Realtime Voice session for this turn.
+  ///
+  /// The realtime model runs the conversation itself: mic audio is streamed
+  /// straight to it, replies arrive as PCM deltas, and only delegated work
+  /// comes back to Gerald's agent loop (client-side delegation, so the tools,
+  /// the provider and the approval gates are exactly the same as the
+  /// AssemblyAI path).
+  Future<void> _startRealtimeSession(int generation) async {
+    MuseRealtimeSession? created;
+    MuseRealtimeSession session;
+    final injected = _injectedRealtimeSession;
+    if (injected != null) {
+      session = injected;
+    } else {
+      session = _realtimeSession ??= created = MuseRealtimeSession(
+        client: MuseRealtimeClient(),
+        microphone: microphone,
+        playback: VoicePlaybackChunkSink(playback),
+        onDelegation: _runRealtimeDelegation,
+        onPhaseChanged: (next) {
+          if (_disposed || _phase == next) return;
+          _phase = next;
+          if (next == VoicePhase.listening) _resetSpeechProgress();
+          notifyListeners();
+        },
+        onUserTranscript: (partial) {
+          if (_phase != VoicePhase.listening) return;
+          _partialTranscript = partial;
+          notifyListeners();
+        },
+        onAssistantTranscript: (full) {
+          _assistantText = full;
+          notifyListeners();
+        },
+        onError: (message) {
+          if (_disposed || _phase == VoicePhase.idle) return;
+          _errorMessage = message;
+          notifyListeners();
+        },
+        onSpeechProgress: (fraction) {
+          // Exact byte pacing is not reported by the native player: the
+          // fraction is played-bytes / received-bytes and the duration comes
+          // from the received byte count at 24 kHz mono PCM16.
+          final totalMs = _realtimeSession?.receivedAudioMs ?? 0;
+          _speechDuration = Duration(milliseconds: totalMs);
+          _speechPosition = Duration(
+            milliseconds: (totalMs * fraction).round(),
+          );
+          notifyListeners();
+        },
+      );
+    }
+    assert(created == null || identical(session, _realtimeSession));
+    await session.start(
+      apiKey: _settings.metaApiKey,
+      instructions: buildGeraldSystemPrompt(),
+      delegationInstructions: await _realtimeDelegationInstructions(),
+    );
+    if (generation != _playbackGeneration) {
+      await session.stop();
+      return;
+    }
+    _phase = VoicePhase.listening;
+    notifyListeners();
+  }
+
+  /// Builds `session.delegation_instructions` from the live tool surface so the
+  /// voice model knows what Gerald's backend can actually do.
+  Future<String> _realtimeDelegationInstructions() async {
+    final runtime = toolRuntime;
+    if (runtime == null) {
+      return buildDelegationInstructions(const <({String name, String description})>[]);
+    }
+    try {
+      final specs = await runtime.listTools();
+      return buildDelegationInstructions(
+        specs.map((spec) => (name: spec.name, description: spec.description)),
+      );
+    } catch (error) {
+      debugPrint('Gerald voice: tool list unavailable for delegation: $error');
+      return buildDelegationInstructions(
+        const <({String name, String description})>[],
+      );
+    }
+  }
+
+  /// Runs one delegated request through the EXISTING agent loop (Muse Ember
+  /// 1.1 + MCP tools + approval gates) and returns the text the voice model
+  /// should speak.
+  Future<String> _runRealtimeDelegation(String userText) async {
+    _phase = VoicePhase.thinking;
+    _toolActivity = '';
+    notifyListeners();
+    final brain = resolveMuseRealtimeBrainProvider(_settings);
+    final loop = _effectiveToolLoop;
+    final messages = await _messagesFor(userText);
+    final String reply;
+    if (loop != null) {
+      final result = await loop.run(
+        // `auto` follows the main provider; `meta` forces Meta Ember 1.1;
+        // `custom` forces the configured OpenAI-compatible slot. The tool
+        // policy and approval gates are untouched by this choice.
+        apiKey: brain.apiKey.isEmpty ? _settings.metaApiKey : brain.apiKey,
+        model: brain.model,
+        reasoningEffort: _settings.reasoningEffort,
+        messages: messages,
+        includeTools: true,
+      );
+      reply = result.text;
+      _toolActivity = '';
+    } else {
+      // No tool loop wired: one direct provider turn through the resolved
+      // brain (Meta keeps the injected client, others use their adapter).
+      reply = await _completeWithResolvedBrain(brain, messages: messages);
+    }
+    _assistantText = reply;
+    _rememberTurn(userText, reply);
+    notifyListeners();
+    return reply;
+  }
+
   /// Stops capture, finalizes the transcript, sends it to Muse Ember, then
   /// synthesizes and plays the answer.
   Future<void> stopListeningAndSend() async {
+    if (_settings.usesMuseRealtime) {
+      // Muse Realtime Voice ends turns itself with native VAD (the server
+      // rejects `input_audio_buffer.commit` under `native_vad`), and the
+      // delegated work already ran when the model asked for it. A Caps Lock
+      // press in this mode therefore just keeps the conversation open.
+      return;
+    }
     if (_stopping || _phase != VoicePhase.listening) return;
     _stopping = true;
     final turn = Object();
@@ -1009,6 +1258,10 @@ class VoiceConversationController extends ChangeNotifier {
       notifyListeners();
 
       final loop = _effectiveToolLoop;
+      // The classic (turn-based) reply path goes through the SAME resolution as
+      // the realtime delegation brain: a Nebius / OpenAI / Anthropic / Custom
+      // user gets that provider here too, never a silent Meta fallback.
+      final brain = resolveMainAgentProvider(_settings);
       final messages = await _messagesFor(userText);
       if (superseded()) return;
       final String reply;
@@ -1016,8 +1269,8 @@ class VoiceConversationController extends ChangeNotifier {
       var timedOut = false;
       if (loop != null) {
         final result = await loop.run(
-          apiKey: _settings.metaApiKey,
-          model: _settings.metaModel,
+          apiKey: brain.apiKey,
+          model: brain.model,
           reasoningEffort: _settings.reasoningEffort,
           messages: messages,
           includeTools: true,
@@ -1027,10 +1280,8 @@ class VoiceConversationController extends ChangeNotifier {
         timedOut = result.timedOut;
         _toolActivity = '';
       } else {
-        reply = await metaClient.complete(
-          apiKey: _settings.metaApiKey,
-          model: _settings.metaModel,
-          reasoningEffort: _settings.reasoningEffort,
+        reply = await _completeWithResolvedBrain(
+          brain,
           messages: messages,
         );
       }
@@ -1158,6 +1409,12 @@ class VoiceConversationController extends ChangeNotifier {
         // An explicit Caps Lock barge-in is a fresh user gesture: the
         // post-speech cooldown must never delay the new turn's listeners.
         _clearWakeSuppression();
+        // In realtime mode the interruption is a protocol event: stop the
+        // current reply server-side and drop the buffered audio.
+        final realtime = realtimeSession;
+        if (realtime != null && realtime.isRunning) {
+          await realtime.interrupt();
+        }
         await playback.stop();
         await _cleanupAudioSession();
         _phase = VoicePhase.idle;
@@ -1190,6 +1447,12 @@ class VoiceConversationController extends ChangeNotifier {
     _clearWakeSuppression();
     _effectiveToolLoop?.cancel();
     _toolActivity = '';
+    // An explicit cancel ends an active realtime session (one of the few legal
+    // teardown triggers; see [_cleanupAudioSession]).
+    final realtime = realtimeSession;
+    if (realtime != null && realtime.isRunning) {
+      await _boundedCleanup(realtime.stop());
+    }
     await playback.stop();
     await _cleanupAudioSession();
     _phase = VoicePhase.idle;
@@ -1411,6 +1674,16 @@ class VoiceConversationController extends ChangeNotifier {
     return '$left $right';
   }
 
+  /// Tears down the legacy AssemblyAI/TinyASR capture stack.
+  ///
+  /// REALTIME MODE AUDIT (fix 4): this method is called from many legacy
+  /// turn-based triggers (playback completion, STT error, stream error, phase
+  /// transitions, `startListening` races). In realtime mode NONE of those may
+  /// end the conversation — a realtime session runs continuously until the
+  /// user cancels, toggles the mode off, or the app shuts down. So the realtime
+  /// session is ended ONLY by [cancel], the toggle-off in [updateSettings] and
+  /// [dispose]; this method just drops the legacy STT/mic state and leaves the
+  /// realtime session alone.
   Future<void> _cleanupAudioSession() async {
     final micSub = _micSub;
     _micSub = null;
@@ -2050,6 +2323,11 @@ class VoiceConversationController extends ChangeNotifier {
     unawaited(_wakeDetectionSub?.cancel() ?? Future<void>.value());
     _wakeDetectionSub = null;
     unawaited(wakeWordService?.dispose() ?? Future<void>.value());
+    // App shutdown is a legal realtime teardown: close the billed session.
+    final realtime = realtimeSession;
+    if (realtime != null && realtime.isRunning) {
+      unawaited(realtime.stop());
+    }
     unawaited(_cleanupAudioSession());
     unawaited(_playbackCompletionSub?.cancel() ?? Future<void>.value());
     unawaited(_speechPositionSub?.cancel() ?? Future<void>.value());

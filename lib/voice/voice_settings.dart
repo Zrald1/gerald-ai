@@ -19,6 +19,8 @@ class VoiceSettings {
     this.proceedWord = defaultProceedWord,
     this.wakeThreshold = defaultWakeThreshold,
     this.alwaysAllowTools = false,
+    this.museRealtimeEnabled = false,
+    this.museRealtimeBrain = defaultMuseRealtimeBrain,
     this.sttProvider = defaultSttProvider,
     this.tinyAsrModelPack = defaultTinyAsrModelPack,
     this.tinyAsrLanguage = defaultTinyAsrLanguage,
@@ -43,7 +45,20 @@ class VoiceSettings {
   static const String mainProviderOpenAi = 'openai';
   static const String mainProviderAnthropic = 'anthropic';
   static const String mainProviderCustom = 'custom';
+
+  /// Convenience preset over the OpenAI-compatible adapter: Nebius Token
+  /// Factory. Same wire format as `custom`, with a preset base URL and model
+  /// so the user only has to paste a key. Both fields stay editable.
+  static const String mainProviderNebius = 'nebius';
   static const String defaultMainProvider = mainProviderMeta;
+
+  /// Nebius Token Factory public endpoint (OpenAI-compatible Chat Completions).
+  static const String nebiusDefaultBaseUrl =
+      'https://api.tokenfactory.nebius.com/v1';
+
+  /// Nebius DeepSeek public endpoint id, tool-calling capable.
+  static const String nebiusDefaultModel =
+      'deepseek-ai/DeepSeek-V4.1-Flash-1214-fast';
 
   /// Model defaults per provider. Editable because providers add versions.
   static const String defaultMetaModel = 'muse-ember-1.1';
@@ -166,6 +181,59 @@ class VoiceSettings {
   /// card. Defaults to `false`: prompting stays the safe default.
   final bool alwaysAllowTools;
 
+  /// Opt-in speech-to-speech mode: Muse Realtime Voice handles STT and TTS
+  /// (client-side delegation to the existing agent loop). Defaults to `false`
+  /// so the AssemblyAI STT+TTS pipeline stays byte-identical unless the user
+  /// explicitly turns this on. Requires the Meta API key.
+  final bool museRealtimeEnabled;
+
+  /// True when the realtime mode is switched on AND has the Meta key it needs
+  /// to connect. The controller falls back to the AssemblyAI pipeline whenever
+  /// this is false.
+  bool get usesMuseRealtime => museRealtimeEnabled && hasMetaKey;
+
+  /// Which provider runs DELEGATED work while Muse Realtime Voice is on.
+  ///
+  /// The realtime voice transport always uses the Meta key (it is a Meta
+  /// service); this only picks the brain that executes the agent turn and its
+  /// tools. See [normalizeMuseRealtimeBrain].
+  final String museRealtimeBrain;
+
+  /// `auto`: follow the configured main provider (Meta fallback), i.e. the
+  /// same brain a normal voice turn would use.
+  static const String museRealtimeBrainAuto = 'auto';
+
+  /// `meta`: force Meta (Muse Ember 1.1) for delegated work.
+  static const String museRealtimeBrainMeta = 'meta';
+
+  /// `custom`: force the configured OpenAI-compatible slot (the Custom
+  /// provider settings, which is where the Nebius preset writes its base URL
+  /// and model).
+  static const String museRealtimeBrainCustom = 'custom';
+
+  static const String defaultMuseRealtimeBrain = museRealtimeBrainAuto;
+
+  /// Normalizes a persisted [museRealtimeBrain] onto one of `auto`, `meta`,
+  /// `custom`. Missing/unknown values keep the `auto` default so an untouched
+  /// install follows the main provider exactly as before.
+  static String normalizeMuseRealtimeBrain(String? value) {
+    final text = value?.trim().toLowerCase() ?? '';
+    if (text.isEmpty) return defaultMuseRealtimeBrain;
+    const meta = <String>{'meta', 'ember', 'meta_ember', 'default'};
+    const custom = <String>{
+      'custom',
+      'nebius',
+      'openai_compatible',
+      'openai-compatible',
+      'compatible',
+    };
+    const auto = <String>{'auto', 'main', 'main_provider', 'same'};
+    if (meta.contains(text)) return museRealtimeBrainMeta;
+    if (custom.contains(text)) return museRealtimeBrainCustom;
+    if (auto.contains(text)) return museRealtimeBrainAuto;
+    return defaultMuseRealtimeBrain;
+  }
+
   /// Speech-to-text provider id; see [normalizeSttProvider].
   final String sttProvider;
 
@@ -253,9 +321,11 @@ class VoiceSettings {
       'compatible_custom',
       'other',
     };
+    const nebius = <String>{'nebius', 'tokenfactory', 'token_factory'};
     const meta = <String>{'meta', 'meta_ai', 'default', 'llama'};
     if (openAi.contains(text)) return mainProviderOpenAi;
     if (anthropic.contains(text)) return mainProviderAnthropic;
+    if (nebius.contains(text)) return mainProviderNebius;
     if (custom.contains(text)) return mainProviderCustom;
     if (meta.contains(text)) return mainProviderMeta;
     return defaultMainProvider;
@@ -424,6 +494,8 @@ class VoiceSettings {
     String? proceedWord,
     double? wakeThreshold,
     bool? alwaysAllowTools,
+    bool? museRealtimeEnabled,
+    String? museRealtimeBrain,
     String? sttProvider,
     String? tinyAsrModelPack,
     String? tinyAsrLanguage,
@@ -455,6 +527,10 @@ class VoiceSettings {
       proceedWord: proceedWord ?? this.proceedWord,
       wakeThreshold: wakeThreshold ?? this.wakeThreshold,
       alwaysAllowTools: alwaysAllowTools ?? this.alwaysAllowTools,
+      museRealtimeEnabled: museRealtimeEnabled ?? this.museRealtimeEnabled,
+      museRealtimeBrain: museRealtimeBrain == null
+          ? this.museRealtimeBrain
+          : normalizeMuseRealtimeBrain(museRealtimeBrain),
       sttProvider: sttProvider == null
           ? this.sttProvider
           : normalizeSttProvider(sttProvider),
@@ -516,6 +592,13 @@ class SecureVoiceSettingsStore implements VoiceSettingsStore {
   // Tool approval preference. A plain boolean, never a secret.
   static const String _alwaysAllowToolsKey = 'gerald.tools.always_allow';
 
+  // Muse Realtime Voice opt-in. A plain boolean, never a secret.
+  static const String _museRealtimeEnabledKey = 'gerald.muse.realtime_enabled';
+
+  // Realtime delegation-brain selector (`auto`/`meta`/`custom`). A plain
+  // preference, never a secret.
+  static const String _museRealtimeBrainKey = 'gerald.muse.realtime_brain';
+
   // Local STT provider preferences. Plain strings, never secrets.
   static const String _sttProviderKey = 'gerald.stt.provider';
   static const String _tinyAsrModelPackKey = 'gerald.tinyasr.model_pack';
@@ -573,6 +656,9 @@ class SecureVoiceSettingsStore implements VoiceSettingsStore {
       _storage.read(key: _customBaseUrlKey),
       _storage.read(key: _customApiKeyKey),
       _storage.read(key: _customModelKey),
+      // Appended last so the 0..26 indices above/below stay untouched.
+      _storage.read(key: _museRealtimeEnabledKey),
+      _storage.read(key: _museRealtimeBrainKey),
     ]);
     return VoiceSettings(
       assemblyAiApiKey: values[0] ?? '',
@@ -612,6 +698,8 @@ class SecureVoiceSettingsStore implements VoiceSettingsStore {
       customProviderBaseUrl: values[24]?.trim() ?? '',
       customProviderApiKey: values[25]?.trim() ?? '',
       customProviderModel: values[26]?.trim() ?? '',
+      museRealtimeEnabled: _parseBoolOr(values[27], false),
+      museRealtimeBrain: VoiceSettings.normalizeMuseRealtimeBrain(values[28]),
     );
   }
 
@@ -695,6 +783,16 @@ class SecureVoiceSettingsStore implements VoiceSettingsStore {
       _writeOrDelete(_customBaseUrlKey, settings.customProviderBaseUrl),
       _writeOrDelete(_customApiKeyKey, settings.customProviderApiKey),
       _writeOrDelete(_customModelKey, settings.customProviderModel),
+      _storage.write(
+        key: _museRealtimeEnabledKey,
+        value: settings.museRealtimeEnabled ? 'true' : 'false',
+      ),
+      _storage.write(
+        key: _museRealtimeBrainKey,
+        value: VoiceSettings.normalizeMuseRealtimeBrain(
+          settings.museRealtimeBrain,
+        ),
+      ),
     ]);
   }
 

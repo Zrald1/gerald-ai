@@ -29,7 +29,10 @@ class VoiceStatusOverlay extends StatelessWidget {
         }
         final style = controller.phase == VoicePhase.idle
             ? _StatusStyle.tool
-            : _StatusStyle.forPhase(controller.phase);
+            : _StatusStyle.forPhase(
+                controller.phase,
+                thinkingTitle: controller.thinkingStatusTitle,
+              );
         final transcript = controller.transcript.trim();
         final assistant = controller.assistantText.trim();
         final error = controller.errorMessage.trim();
@@ -284,17 +287,24 @@ class _StatusStyle {
     Color(0xFF65E8FF),
   );
 
-  static _StatusStyle forPhase(VoicePhase phase) {
+  static _StatusStyle forPhase(
+    VoicePhase phase, {
+    String thinkingTitle = '',
+  }) {
     return switch (phase) {
       VoicePhase.listening => const _StatusStyle(
           'Listening · press Caps Lock again to send',
           Icons.mic_rounded,
           Color(0xFF65E8FF),
         ),
-      VoicePhase.thinking => const _StatusStyle(
-          'Thinking with Muse Ember 1.1…',
+      VoicePhase.thinking => _StatusStyle(
+          // The model is whatever the controller resolved (main provider, or
+          // the realtime delegation brain): never a hardcoded name.
+          thinkingTitle.isEmpty
+              ? 'Thinking…'
+              : thinkingTitle,
           Icons.psychology_rounded,
-          Color(0xFFC99BFF),
+          const Color(0xFFC99BFF),
         ),
       VoicePhase.speaking => const _StatusStyle(
           'Speaking…',
