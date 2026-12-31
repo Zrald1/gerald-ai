@@ -366,7 +366,7 @@ class _GeraldCompanionShellState extends State<GeraldCompanionShell> {
       // Meta with one log line). Reads settings defensively because the
       // controller is created right after this block.
       final adapter = MainAgentProviderRouter(
-        settings: _currentProviderSettings,
+        settings: _currentMainProviderSettings,
       );
       loop = AgentToolLoop(
         runtime: runtime,
@@ -411,7 +411,7 @@ class _GeraldCompanionShellState extends State<GeraldCompanionShell> {
   /// Same defensive read as [_currentSubAgentProviderConfig]: the router is
   /// built before the controller field is assigned, so an early call degrades
   /// to the default [VoiceSettings] (Meta) instead of throwing.
-  VoiceSettings _currentProviderSettings() {
+  VoiceSettings _currentMainProviderSettings() {
     try {
       return _voiceController.settings;
     } catch (_) {

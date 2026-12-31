@@ -161,7 +161,6 @@ ResolvedMainProvider resolveMainAgentProvider(
       // request still sends an empty Bearer token, which those servers ignore.
       apiKey: settings.customProviderApiKey.trim(),
       model: model,
-      cacheKey: 'custom|$baseUrl',
     );
   }
 
@@ -268,5 +267,18 @@ OpenAiCompatibleProviderAdapter fakeOpenAiAdapter({
     httpClient: client,
     sendReasoningEffort: sendReasoningEffort,
     maxCompletionTokens: maxCompletionTokens,
+  );
+}
+
+/// Test helper: an [AnthropicProviderAdapter] backed by a fake client.
+AnthropicProviderAdapter fakeAnthropicAdapter({
+  required String baseUrl,
+  required http.Client client,
+  int maxTokens = AnthropicProviderAdapter.defaultMaxTokens,
+}) {
+  return AnthropicProviderAdapter(
+    baseUrl: baseUrl,
+    httpClient: client,
+    maxTokens: maxTokens,
   );
 }

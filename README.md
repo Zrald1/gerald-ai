@@ -1,4 +1,59 @@
-# Gerald Overlay
+# Gerald — Voice-Native Autonomous Desktop Agent
+
+> Say **"Hey Gerald"** and hand off real work. Gerald is a production-grade
+> autonomous agent living on a Windows desktop: a custom-trained on-device
+> wake word, streaming speech-to-text, LLM reasoning over **90+ risk-classified
+> tools** (windows, browser, files, vision, input automation), spoken answers
+> through a TTS-synced interface — and a multi-agent orchestration pipeline
+> that wrote most of this codebase itself.
+
+**754 automated tests. Zero-prompt wake-to-action in seconds. Portable:
+one folder, no Python install required.**
+
+## Why this is not a prompt wrapper
+
+| Layer | What it actually is |
+| --- | --- |
+| Wake word | Custom sherpa-onnx/ONNX Runtime keyword spotter, models trained on synthetic speech, running 100% on-device — with suppression windows so the agent's own TTS never re-triggers it, a capture-volume self-healing guard (native WASAPI) for when other apps reset the mic gain, and sensitivity floors calibrated against measured media-bleed score bands |
+| Voice loop | Streaming STT (AssemblyAI) intentionally kept open through the agent's own speech, enabling spoken barge-in ("silence" cancels mid-sentence) with echo isolation; TTS playback position streamed back into the UI driving speech-synced auto-scroll |
+| Providers | Provider-neutral LLM boundary: **Meta, OpenAI, Anthropic (native Messages API with correct tool_use/tool_result alternation), or any custom OpenAI-compatible endpoint** — per-provider secure keys, custom base URL + model, all configurable in the settings panel |
+| Tools | 90+ tools behind a Python MCP daemon, each risk-classified (read-only / guarded write / approval card); failures are reported honestly instead of hallucinated |
+| Browser | Control of the user's **real** browser through a custom MV3 extension + loopback WebSocket bridge — engineered around Chrome's security boundaries, never around them |
+| Orchestration | Multi-agent pipeline (research digest → planning lanes → implementation lanes with disjoint scopes → verification), a file-based governor/worker mailbox bridging to a cloud coding assistant, and a checkpointed never-stop task loop |
+| Desktop integration | Win32-native window control (foreground-lock attach, monitor-aware geometry), per-pixel click-through transparent overlay (analytic hit-mask → native `WM_NCHITTEST`), Flutter GPU 3D companion with supersampled anti-aliasing |
+
+## Architecture at a glance
+
+```
+ "Hey Gerald"      ┌──────────────────────────────────────────────┐
+  (on-device       │  Flutter overlay (Windows, transparent,       │
+   wake word)      │   per-pixel click-through, 3D companion)      │
+       │           │                                              │
+       ▼           │  Voice controller ── generation-stamped turns │
+  streaming STT ──▶│  Provider router ── Meta/OpenAI/Anthropic/    │
+       │           │    custom OpenAI-compatible                  │
+       ▼           │  Agent tool loop ── risk policy + approvals   │
+  LLM + tools ◀───▶│       │                                      │
+       │           └───────┼──────────────────────────────────────┘
+       ▼                   ▼ stdio/MCP
+  spoken answer     Python daemon: 90+ tools, browser bridge,
+  (TTS-synced UI)   desktop automation, audit log
+                    + multi-agent orchestration lanes (the pipeline
+                      that built most of this repo)
+```
+
+## Fault tolerance, proven in anger
+
+Bounded awaits everywhere; watchdogs on wake re-arm; generation-stamped turn
+isolation so superseded work cannot corrupt state; rate-limited microphone
+self-healing; fail-closed permission semantics; structured `dependency_missing`
+errors instead of crashes. The commit history and `AGENTS.md` document real
+post-mortems (wake-word score bands, inverted sensitivity semantics, Windows
+foreground-lock, Chrome MV3 constraints) with the evidence behind each fix.
+
+---
+
+## Full documentation (builder's manual)
 
 Gerald is a Windows desktop companion: a transparent, always-on-top Flutter
 overlay that shows a small animated 3D model and talks to you by voice. It is
