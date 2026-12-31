@@ -1,0 +1,5 @@
+{"agents":[
+ {"name":"ws_sg_core","task":"Intermediate/subagent/briefs/task_ws_sg_core.md","allow":["lib/agent/subagent/**"],"effort":"high","max_turns":40},
+ {"name":"ws_sg_wire","task":"Intermediate/subagent/briefs/task_ws_sg_wire.md","allow":["lib/agent/composite_tool_runtime.dart","lib/agent/tool_policy.dart","lib/app.dart"],"effort":"high","max_turns":40},
+ {"name":"ws_sg_tests","task":"Intermediate/subagent/briefs/task_ws_sg_tests.md","allow":["test/subagent_*.dart","test/agent_core_tools_test.dart","tools/tests/test_catalog_count.py"],"effort":"high","max_turns":40}
+]}

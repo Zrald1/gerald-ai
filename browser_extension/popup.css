@@ -1,0 +1,133 @@
+/* Gerald Browser Bridge popup styles. */
+
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  margin: 0;
+  padding: 14px;
+  width: 320px;
+  background: #10151d;
+  color: #e6edf6;
+}
+
+h1 {
+  font-size: 14px;
+  margin: 0 0 10px;
+  letter-spacing: 0.2px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 6px 0;
+}
+
+.label {
+  color: #93a1b5;
+}
+
+.value {
+  font-variant-numeric: tabular-nums;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#statusDot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #6b7684;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+#statusDot.connected { background: #22c55e; }
+#statusDot.connecting { background: #f59e0b; }
+#statusDot.disconnected { background: #6b7684; }
+#statusDot.paused { background: #ef4444; }
+
+input[type="text"],
+input[type="password"],
+input[type="number"] {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid #2a3441;
+  background: #0b1017;
+  color: #e6edf6;
+  font-family: inherit;
+  font-size: 13px;
+}
+
+label.field {
+  display: block;
+  margin: 10px 0 4px;
+  color: #93a1b5;
+}
+
+label.toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  color: #93a1b5;
+}
+
+.buttons {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+button {
+  flex: 1;
+  padding: 7px 8px;
+  border-radius: 6px;
+  border: 1px solid #2a3441;
+  background: #1b2430;
+  color: #e6edf6;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 13px;
+}
+
+button.primary {
+  background: #2563eb;
+  border-color: #2563eb;
+}
+
+button.danger {
+  background: #7f1d1d;
+  border-color: #991b1b;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+#message {
+  margin-top: 10px;
+  min-height: 16px;
+  font-size: 12px;
+  color: #93a1b5;
+}
+
+#message.error { color: #f87171; }
+#message.ok { color: #4ade80; }
+
+.hint {
+  font-size: 11px;
+  color: #7b8798;
+  margin-top: 10px;
+  line-height: 1.35;
+}

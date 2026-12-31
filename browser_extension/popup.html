@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Gerald Browser Bridge</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <h1>Gerald Browser Bridge</h1>
+
+  <div class="row">
+    <span class="label">Status</span>
+    <span class="value"><span id="statusDot"></span><span id="statusText">disconnected</span></span>
+  </div>
+  <div class="row">
+    <span class="label">Version</span><span class="value" id="versionText">-</span>
+  </div>
+  <div class="row">
+    <span class="label">Bridge endpoint</span><span class="value" id="endpointText">-</span>
+  </div>
+  <div class="row">
+    <span class="label">Open tabs</span><span class="value" id="tabCountText">-</span>
+  </div>
+  <div class="row">
+    <span class="label">Silent browsing</span><span class="value" id="silentText">off</span>
+  </div>
+  <div class="row">
+    <span class="label">Observed tabs</span><span class="value" id="observedText">0</span>
+  </div>
+
+  <label class="field" for="tokenInput">Pairing token (manual fallback)</label>
+  <input id="tokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="fills automatically; paste only if pairing fails">
+
+  <label class="field" for="portInput">Bridge port</label>
+  <input id="portInput" type="number" min="1" max="65535" step="1" value="43839">
+
+  <div class="buttons">
+    <button id="saveBtn" class="primary">Save &amp; connect</button>
+    <button id="reconnectBtn">Reconnect</button>
+  </div>
+  <div class="buttons">
+    <button id="killBtn" class="danger">Pause control</button>
+  </div>
+
+  <label class="toggle" for="evalToggle">
+    <input id="evalToggle" type="checkbox">
+    <span>allow browser_evaluate (highest risk)</span>
+  </label>
+
+  <div id="message"></div>
+  <div class="hint">
+    <strong>Automatic pairing:</strong> when Gerald opens its local setup guide
+    (<code>http://127.0.0.1:&lt;port&gt;/setup#gerald-pair=…</code>) this extension redeems the
+    one-time code and fills the token in by itself — no paste needed. The field
+    above is only the manual fallback if no guide appears.
+  </div>
+  <div class="hint">
+    Paused means every bridge command is refused with <code>paused</code> and the bridge
+    connection is dropped. The pairing token never leaves this device.
+  </div>
+
+  <script src="config.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

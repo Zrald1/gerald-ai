@@ -1,0 +1,7 @@
+FIX 2 failures in tools/tests/test_desktop_focus.py (run: cd tools && python -m unittest discover -s tests -p "test_desktop_focus.py"). For each, decide whether the implementation or the test expectation is wrong and fix the correct side:
+
+1. AwaitForegroundTests.test_timeout_returns_false_after_the_budget: slept == [0.1, 0.1, 0.1] but test expects [0.1, 0.1]. The poll loop slept 3×0.1 under a ~0.3s budget. Either the loop does one sleep too many before honoring the deadline (fix _await_foreground so it never sleeps past the budget — check deadline BEFORE sleeping) or the expectation is off-by-one. Prefer: deadline check before each sleep; a poll that already consumed the budget returns False without a trailing sleep. Make the test assert the honest contract (no sleep beyond deadline), not a magic count.
+
+2. MonitorMathTests.test_relocate_rect_preserves_fractional_position_and_size: expected left == 1920 + (1280 - 960)//2 == 2080, got 2000. Reconcile the intended contract: 'preserves fractional position' should keep the window's relative position within the source work area mapped onto the target — decide which of {proportional offset, same absolute inset, centered} the docstring promises and make _relocate_rect + the test agree. If the implementation is centering when it should preserve fractional position, fix _relocate_rect; if the test assumed centering, fix the test. Keep other MonitorMathTests passing.
+
+Verify: the file's 26 tests green + `python -m unittest discover -s tests -p "test_catalog_count.py"` still green. Report what was wrong-side.

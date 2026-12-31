@@ -1,0 +1,28 @@
+[package]
+name = "gerald_tinyasr_bridge"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Gerald Overlay's narrow, owned-string cdylib bridge over the TinyASR C API (local speech-to-text)."
+publish = false
+
+[lib]
+name = "gerald_tinyasr_bridge"
+crate-type = ["cdylib"]
+
+[dependencies]
+# Upstream builds only rlib + staticlib (no desktop cdylib), so this crate is the DLL Dart loads with
+# dart:ffi. Pinned to an exact revision: the C API (tinyasr_version() == 10) and the model packs in
+# assets/tinyasr/ are only known to match this rev.
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84", features = ["c-api", "std"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+
+[[example]]
+name = "smoke"
+path = "examples/smoke.rs"
+crate-type = ["bin"]

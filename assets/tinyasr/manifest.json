@@ -1,0 +1,86 @@
+{
+  "format": "gerald.tinyasr.assets.v1",
+  "upstream": {
+    "runtime": "TinyASR",
+    "repo": "https://github.com/dkaraush/tinyasr",
+    "commit": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+    "model_repo": "https://huggingface.co/TelegramMessenger/TinyASR",
+    "license": "Apache-2.0"
+  },
+  "upstreamRepo": "https://github.com/dkaraush/tinyasr",
+  "upstreamCommit": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+  "modelRepo": "https://huggingface.co/TelegramMessenger/TinyASR",
+  "tinyasrVersion": 10,
+  "assetVersion": "tinyasr-10-en-es-it-pt-v1",
+  "cacheDir": "tinyasr-10-en-es-it-pt-v1",
+  "modelPack": "en-es-it-pt",
+  "languages": [
+    "en",
+    "es",
+    "it",
+    "pt"
+  ],
+  "notes": "Gerald bundles these upstream TinyASR files gzip-compressed under assets/tinyasr/. At runtime they are decompressed into %LOCALAPPDATA%\\Gerald\\tinyasr\\<assetVersion>\\ and every uncompressed file is verified against its uncompressed byte size + sha256 before any native call. Every byte count and hash below refers to the UNCOMPRESSED file; gzBytes/gzSha256 describe the .gz payload shipped inside the app bundle. Per entry, `name`/`rawBytes`/`rawSha256` describe the uncompressed file, `gzName`/`gzBytes`/`gzSha256` the bundled gzip; `sha256` is an alias of `rawSha256` (sha256 of the uncompressed file) and `file` an alias of `name`.",
+  "entries": [
+    {
+      "name": "en-es-it-pt.tzf",
+      "file": "en-es-it-pt.tzf",
+      "gzName": "en-es-it-pt.tzf.gz",
+      "kind": "model-pack",
+      "language": "en-es-it-pt",
+      "languages": [
+        "en",
+        "es",
+        "it",
+        "pt"
+      ],
+      "required": true,
+      "gzBytes": 32201841,
+      "rawBytes": 36923569,
+      "rawSha256": "93d31b5893148bc52012611ad0075fd84d1b51eee5b32bac8fca39fa1c8afdf3",
+      "sha256": "93d31b5893148bc52012611ad0075fd84d1b51eee5b32bac8fca39fa1c8afdf3",
+      "gzSha256": "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20"
+    },
+    {
+      "name": "silero_vad.onnx",
+      "file": "silero_vad.onnx",
+      "gzName": "silero_vad.onnx.gz",
+      "kind": "vad",
+      "required": true,
+      "gzBytes": 1936861,
+      "rawBytes": 2204103,
+      "rawSha256": "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31",
+      "sha256": "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31",
+      "gzSha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13"
+    },
+    {
+      "name": "tinylid.bin",
+      "file": "tinylid.bin",
+      "gzName": "tinylid.bin.gz",
+      "kind": "lid",
+      "required": true,
+      "gzBytes": 3878012,
+      "rawBytes": 4443098,
+      "rawSha256": "fd4535843d26625a3267b5ca269e145007c62188da718672930bb409653e64bc",
+      "sha256": "fd4535843d26625a3267b5ca269e145007c62188da718672930bb409653e64bc",
+      "gzSha256": "3c5a84e8ef21c8245f07a9fe1f3ea2c0bf1366b2a2db7ecc26668d491ecf8e79"
+    },
+    {
+      "name": "tinypar.tpar",
+      "file": "tinypar.tpar",
+      "gzName": "tinypar.tpar.gz",
+      "kind": "par",
+      "required": true,
+      "gzBytes": 714848,
+      "rawBytes": 809036,
+      "rawSha256": "0a1d94dd4580a67ba3a38946ff66681e2640bf02e411604410a12b6103896ac9",
+      "sha256": "0a1d94dd4580a67ba3a38946ff66681e2640bf02e411604410a12b6103896ac9",
+      "gzSha256": "e8b35212b43fd673de7fd86ced813fe44a2b126132a52b1c394d227e04917f4c"
+    }
+  ],
+  "notBundled": [
+    "ja.tzf.gz (~37 MiB gz, optional Japanese pack; add later via assets/tinyasr/README.md)",
+    "the remaining TinyASR language packs (~38 MiB each compressed)",
+    "the TinyASR Rust runtime source and gerald_tinyasr_bridge.dll (built from tools/tinyasr_bridge/, installed by windows/CMakeLists.txt)"
+  ]
+}

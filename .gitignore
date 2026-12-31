@@ -1,0 +1,35 @@
+# Flutter / Dart
+build/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+*.iml
+.idea/
+
+# Windows runner generated/ephemeral
+windows/flutter/
+windows/runner/Release/
+windows/runner/Debug/
+
+# Rust bridge build artifacts
+tools/tinyasr_bridge/target/
+
+# Wake-word training: regenerable data + deps (scripts/docs stay)
+tools/wake_word_training/node_modules/
+tools/wake_word_training/features/
+tools/wake_word_training/raw/
+tools/wake_word_training/corpus/
+tools/wake_word_training/out/
+tools/wake_word_training/*.onnx
+
+# Logs / scratch
+*.log
+*.err
+nul
+
+# Local secrets (defense in depth - keys live in secure storage, never here)
+.env
+.env.*
+*.key
+secrets.*

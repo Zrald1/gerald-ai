@@ -1,0 +1,10 @@
+# Generated training artifacts — rebuild with `python scripts/build_corpus.py all`,
+# `node scripts/featurize.mjs` and `python scripts/train.py`. Nothing here is needed at
+# runtime: the app only consumes the finished bundle under assets/wakeword/.
+node_modules/
+raw/
+corpus/
+eval/
+features/
+out/
+*.bin

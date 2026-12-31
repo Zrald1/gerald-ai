@@ -1,0 +1,73 @@
+Third-party notices for the bundled offline speech-to-text assets
+===================================================================
+
+This directory contains official TinyASR model files, redistributed
+unmodified but gzip-compressed for bundling. Gerald does not modify the
+upstream models; the files below are decompressed byte-for-byte into a local
+cache at runtime.
+
+1. TinyASR (runtime + models)
+-----------------------------
+
+  Runtime source:  https://github.com/dkaraush/tinyasr
+                   pinned at commit c2e03f26442ab2e4b9e14c3919a85eede2f86d84
+  Model hub:       https://huggingface.co/TelegramMessenger/TinyASR
+  License:         Apache License 2.0
+
+  Files from this project bundled here:
+
+    en-es-it-pt.tzf   (compressed as en-es-it-pt.tzf.gz)
+    tinylid.bin       (compressed as tinylid.bin.gz)
+    tinypar.tpar      (compressed as tinypar.tpar.gz)
+
+  The full text of the Apache License 2.0 is provided in the LICENSE file in
+  this directory, which is a verbatim copy of the upstream license file.
+
+2. Silero VAD
+-------------
+
+  Project:         https://github.com/snakers4/silero-vad
+  Model hub:       https://huggingface.co/onnx-community/silero-vad
+  License:         MIT
+
+  Files from this project bundled here:
+
+    silero_vad.onnx    (compressed as silero_vad.onnx.gz)
+
+  Silero VAD is used unmodified as the voice-activity detector that segments
+  the microphone stream while TinyASR transcribes it.
+
+3. Training data attribution (YODAS v3)
+---------------------------------------
+
+  Dataset:         YODAS v3 (ESPnet)
+  Dataset page:    https://huggingface.co/datasets/espnet/yodas
+  Blog / paper:    https://huggingface.co/blog/espnet/yodasv3
+                   https://arxiv.org/abs/2609.29448
+  License:         Creative Commons Attribution 3.0 (CC BY 3.0)
+
+  The TinyASR recognition models (including the bundled en-es-it-pt model
+  pack) were trained on YODAS v3. Use of these models therefore also carries
+  the attribution requirement of the CC BY 3.0 license covering that corpus.
+
+  The Silero VAD (MIT), YODAS v3 (CC BY 3.0) and TinyASR (Apache-2.0) terms
+  are the upstream terms as published by their respective owners; Gerald does
+  not relicense them.
+
+4. What is deliberately NOT bundled
+-----------------------------------
+
+  * The TinyASR Rust runtime source. Gerald builds a small prebuilt bridge
+    DLL from a pinned upstream copy (tools/tinyasr_bridge/); the build output
+    gerald_tinyasr_bridge.dll is shipped beside gerald_overlay.exe and links
+    the Apache-2.0 upstream crate.
+  * sherpa-onnx TinyASR conversions or unofficial ONNX exports of the
+    TinyASR models, whose licensing differs from the official packs.
+
+5. Where these files are used
+-----------------------------
+
+  lib/voice/tinyasr_model_store.dart      (unpacks + verifies the cache)
+  lib/voice/tinyasr_stt_client.dart       (drives TinyASR through the bridge)
+  assets/tinyasr/manifest.json            (sizes and sha256 of every file)
+  assets/tinyasr/README.md                (regeneration / re-download steps)

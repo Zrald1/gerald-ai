@@ -1,0 +1,8 @@
+▁G ER AL D :2.0 #0.35 @gerald
+▁HE Y ▁G ER AL D :1.5 #0.40 @hey_gerald
+▁G E ER AL D :1.8 #0.40 @gerald_long_e
+▁G E R AL D :1.8 #0.40 @gerald_soft_e
+▁G IR AL D :1.8 #0.40 @gerald_ir
+▁G ER A L D :1.8 #0.40 @gerald_split
+▁JA R AL D :1.5 #0.45 @gerald_j
+▁GA R AL D :1.5 #0.45 @gerald_a

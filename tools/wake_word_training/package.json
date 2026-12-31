@@ -1,0 +1,14 @@
+{
+  "name": "gerald-wake-word-training",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Reproducible Wakekit/openWakeWord training workspace for Gerald's 'Gerald' and 'Hey Gerald' wake words.",
+  "scripts": {
+    "featurize": "node scripts/featurize.mjs",
+    "eval": "node scripts/eval.mjs"
+  },
+  "dependencies": {
+    "onnxruntime-web": "^1.22.0"
+  }
+}

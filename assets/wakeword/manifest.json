@@ -1,0 +1,105 @@
+[
+  {
+    "id": "gerald",
+    "label": "Gerald",
+    "lang": "en",
+    "gender": "neutral",
+    "file": "gerald.onnx",
+    "threshold": 0.971,
+    "note": "Measured on held-out synthetic-prosody renders (unseen repetition-rate and pitch cells, NOT unseen speakers): recall 100% over 40 clips, peaks 0.972-0.977. Silent on ordinary speech (0/46 clips) and on the sibling phrase 'Hey Gerald' (1/48 clips, peak 0.972). Known confusables: near-names that merely start with the wake word - 'Geraldine', 'Geraldo', 'Geralyn', 'Derald' - and 'Jarrod' can still fire; 25 of 60 hard-negative clips cross this bar, 0.21 false fires/min once those are excluded. Trained on synthetic voices only; real-room capture clips are the next corpus step.",
+    "knownConfusables": [
+      "Geraldine",
+      "Geraldo",
+      "Geralyn",
+      "Derald",
+      "Jarrod"
+    ],
+    "trainClips": 255,
+    "train": {
+      "positives": 108,
+      "hard": 87,
+      "neg": 90,
+      "hardTraps": 60,
+      "negSeconds": 259.68,
+      "examples": 4986,
+      "positiveExamples": 1728
+    },
+    "eval": {
+      "voices": 2,
+      "posClips": 40,
+      "negClips": 154,
+      "recall": 1.0,
+      "falseFiresPerMin": 9.02,
+      "falseFiresPerMinExcludingConfusables": 0.21,
+      "posPeakMin": 0.972,
+      "posPeakMedian": 0.975,
+      "posPeakMax": 0.977,
+      "negPeakMax": 0.979
+    },
+    "shared": {
+      "melspectrogram": {
+        "file": "melspectrogram.onnx",
+        "sha256": "ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f",
+        "bytes": 1087958
+      },
+      "embedding": {
+        "file": "embedding_model.onnx",
+        "sha256": "ba754db3cd768a524c655ea90655ee5e6055a43b8dfd29366a11e93716ae9e51",
+        "bytes": 1328103
+      }
+    },
+    "sha256": "1ac3e67094ecf58cddbbcf22855f677205d45bcc883cb296c9e1082147a15571",
+    "bytes": 415224
+  },
+  {
+    "id": "hey_gerald",
+    "label": "Hey Gerald",
+    "lang": "en",
+    "gender": "neutral",
+    "file": "hey_gerald.onnx",
+    "threshold": 0.955,
+    "note": "Measured on held-out synthetic-prosody renders (unseen repetition-rate and pitch cells, NOT unseen speakers): recall 100% over 48 clips, peaks 0.956-0.984. Silent on ordinary speech (0/46 clips) and on the sibling phrase 'Gerald' (0/40 clips, peak 0.689). Known confusables: 'Hey Geraldine' and 'Hey Geraldo' can still fire, plus a few 'Hey Jared'/'Hey Cheryl' cells; 34 of 60 hard-negative clips cross this bar, 0.00 false fires/min once those are excluded. Trained on synthetic voices only; real-room capture clips are the next corpus step.",
+    "knownConfusables": [
+      "Hey Geraldine",
+      "Hey Geraldo",
+      "Hey Jared",
+      "Hey Cheryl"
+    ],
+    "trainClips": 252,
+    "train": {
+      "positives": 120,
+      "hard": 78,
+      "neg": 90,
+      "hardTraps": 54,
+      "negSeconds": 259.68,
+      "examples": 4938,
+      "positiveExamples": 1920
+    },
+    "eval": {
+      "voices": 2,
+      "posClips": 48,
+      "negClips": 146,
+      "recall": 1.0,
+      "falseFiresPerMin": 19.41,
+      "falseFiresPerMinExcludingConfusables": 0.0,
+      "posPeakMin": 0.956,
+      "posPeakMedian": 0.976,
+      "posPeakMax": 0.984,
+      "negPeakMax": 0.977
+    },
+    "shared": {
+      "melspectrogram": {
+        "file": "melspectrogram.onnx",
+        "sha256": "ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f",
+        "bytes": 1087958
+      },
+      "embedding": {
+        "file": "embedding_model.onnx",
+        "sha256": "ba754db3cd768a524c655ea90655ee5e6055a43b8dfd29366a11e93716ae9e51",
+        "bytes": 1328103
+      }
+    },
+    "sha256": "7524b12d8877c25188514dcc6771825f5f68bae9c2a406bc9f5fb47714760b66",
+    "bytes": 415224
+  }
+]

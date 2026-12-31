@@ -1,0 +1,55 @@
+{
+  "model": "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01",
+  "version": "gigaspeech-3.3M-2024-01-01",
+  "task": "keyword-spotting",
+  "languages": [
+    "en"
+  ],
+  "modeling_unit": "bpe",
+  "sample_rate": 16000,
+  "feature_dim": 80,
+  "chunk_size": 16,
+  "num_threads_recommended": 1,
+  "source_url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2",
+  "release_page": "https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models",
+  "license": "Apache-2.0",
+  "files": {
+    "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx": {
+      "bytes": 4807159,
+      "sha256": "1e721676515bcd42a186979733981213c66c80db680e1cc582dfedf3be76e678"
+    },
+    "decoder-epoch-12-avg-2-chunk-16-left-64.onnx": {
+      "bytes": 1063189,
+      "sha256": "f61ebd3eed3773a44d088d53dfae92dbb6aec4839f4dcaee2d402414741663a3"
+    },
+    "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx": {
+      "bytes": 163380,
+      "sha256": "eae9da0c7e1e6c6a3f4cc42d167899c388f6c6701b94cb96320e4f55df79624c"
+    },
+    "tokens.txt": {
+      "bytes": 5006,
+      "sha256": "fd2ded4050a55d2b1578870ba8697d02371980217806b7558bd0a5cc60f3ba53"
+    },
+    "bpe.model": {
+      "bytes": 244837,
+      "sha256": "c8a2a0129c4ab8e463164c142f82d25649661b122c8cd0b7aab5c9e80b90ad24"
+    }
+  },
+  "keywords": {
+    "file": "../keywords.txt",
+    "bytes": 76,
+    "sha256": "09cee21837264f3a15c3911385b56805f06592d9b6d70ffb1ca68cdac19861d7",
+    "generated": true,
+    "notes": "Generated BPE token lines with sherpa-onnx scripts/text2token.py; do not hand-edit. Regenerate with assets/kws/README.md."
+  },
+  "bundled_variant": "int8 encoder and joiner, fp32 decoder",
+  "not_bundled": [
+    "training/test data (test_wavs/, keywords_raw.txt, vendor keywords.txt) from the release archive",
+    "the fp32 encoder and fp32 joiner variants (int8 copies are bundled instead)"
+  ],
+  "keyword_labels": [
+    "gerald",
+    "hey_gerald"
+  ],
+  "keyword_label_note": "sherpa-onnx parses the @label field in keywords.txt as whitespace-separated tokens and hard-exits the process (SHERPA_ONNX_EXIT(-1)) when a field is not a token in tokens.txt. Labels must therefore be a single word (underscore, not space)."
+}
