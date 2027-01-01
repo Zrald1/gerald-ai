@@ -109,7 +109,7 @@ class GeraldSceneController extends ChangeNotifier {
   }
 
   /// Asset bundle path of the primary (blue) sphere.
-  static const String defaultBlueAssetPath = 'assets/gerald3d.glb';
+  static const String defaultBlueAssetPath = 'assets/space_station_ring.glb';
 
   /// Asset bundle path of the secondary (purple) sphere.
   static const String defaultPurpleAssetPath = 'assets/purple_sphere.glb';
@@ -208,6 +208,15 @@ class GeraldSceneController extends ChangeNotifier {
 
   final String blueAssetPath;
   final String purpleAssetPath;
+
+  /// Single-body composition mode: an empty [purpleAssetPath] retires the
+  /// orbiter, so the primary model holds the centre stage permanently.
+  bool get _solo => purpleAssetPath.trim().isEmpty;
+
+  /// Rendered radius of the primary body in single-body mode — larger than
+  /// [_centreBodyRadius] because no orbiter needs framing room, yet still
+  /// inside the camera's worst-case framing so nothing clips.
+  static const double _soloCentreRadius = 0.58;
 
   /// Asset bundle path of the optional pointer model. Loading it is best
   /// effort: a missing or broken asset only means "no cursor", never a broken
@@ -438,15 +447,25 @@ class GeraldSceneController extends ChangeNotifier {
       // progress reflects the whole composition and the view holds the reveal
       // until both spheres are mounted.
       final blueFuture = loadingGroup.add(Node.fromGlbAsset(blueAssetPath));
-      final purpleFuture = loadingGroup.add(Node.fromGlbAsset(purpleAssetPath));
-      final results = await Future.wait<Node>([blueFuture, purpleFuture]);
-      if (_disposed) return;
+      if (_solo) {
+        final soloNode = await blueFuture;
+        if (_disposed) return;
 
-      _mountBody(_blue, results[0], label: 'blue');
-      _mountBody(_purple, results[1], label: 'purple');
+        _mountBody(_blue, soloNode, label: 'blue');
+        _bobPivot.add(_blue.orbitPivot);
+      } else {
+        final purpleFuture = loadingGroup.add(
+          Node.fromGlbAsset(purpleAssetPath),
+        );
+        final results = await Future.wait<Node>([blueFuture, purpleFuture]);
+        if (_disposed) return;
 
-      _bobPivot.add(_blue.orbitPivot);
-      _bobPivot.add(_purple.orbitPivot);
+        _mountBody(_blue, results[0], label: 'blue');
+        _mountBody(_purple, results[1], label: 'purple');
+
+        _bobPivot.add(_blue.orbitPivot);
+        _bobPivot.add(_purple.orbitPivot);
+      }
       scene.add(_bobPivot);
 
       // Optional third model: the pointer. Loaded outside the required wait and
@@ -567,6 +586,17 @@ class GeraldSceneController extends ChangeNotifier {
     // its edge; 1 => purple is centred and blue orbits. The cosine keeps the
     // turnaround at both extremes smooth (zero velocity, no snap) and makes the
     // cycle reverse on its own.
+    if (_solo) {
+      // Single-body composition: the primary model holds the centre stage at
+      // its solo radius permanently — no role interchange, no orbiter.
+      _applyBody(
+        _blue,
+        centreWeight: 1.0,
+        orbitAngle: 0.0,
+        radiusOverride: _soloCentreRadius,
+      );
+      return;
+    }
     final swap = 0.5 - 0.5 * math.cos(_rolePhase);
 
     _applyBody(_blue, centreWeight: 1.0 - swap, orbitAngle: _orbitAngle + math.pi);
@@ -583,9 +613,11 @@ class GeraldSceneController extends ChangeNotifier {
     _BodyRig body, {
     required double centreWeight,
     required double orbitAngle,
+    double? radiusOverride,
   }) {
-    final radius = _orbitBodyRadius +
-        (_centreBodyRadius - _orbitBodyRadius) * centreWeight;
+    final radius = radiusOverride ??
+        (_orbitBodyRadius +
+            (_centreBodyRadius - _orbitBodyRadius) * centreWeight);
     final orbitRadius = _orbitRadius * (1.0 - centreWeight);
 
     // Remembered so the click-through footprint can project this body's
@@ -770,11 +802,15 @@ class GeraldSceneController extends ChangeNotifier {
   /// into the *narrower* of the vertical and horizontal fields of view of the
   /// companion window with [_framingMargin] padding.
   PerspectiveCamera _buildCamera() {
-    final reach = math.max(
-          _centreBodyRadius,
-          _orbitRadius + _orbitBodyRadius,
-        ) +
-        _bobAmplitude;
+    // Solo mode never swings an orbiter through the frame, so the camera
+    // frames the centre body tightly instead of the retired orbit's reach.
+    final reach = _solo
+        ? _soloCentreRadius + _bobAmplitude
+        : math.max(
+                _centreBodyRadius,
+                _orbitRadius + _orbitBodyRadius,
+              ) +
+            _bobAmplitude;
     final halfFovY = _fovRadiansY / 2;
     final halfFovX = math.atan(math.tan(halfFovY) * _framingAspect);
     final halfFov = math.min(halfFovY, halfFovX);

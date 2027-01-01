@@ -1819,6 +1819,165 @@ def browser_scroll(
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# Real-OS-mouse clicking (calibrated physical screen conversion)
+# ---------------------------------------------------------------------------
+
+def _dwm_frame_rect(hwnd: int) -> tuple[int, int, int, int]:
+    """Visible frame bounds (left, top, width, height) of *hwnd* via DWM.
+
+    DWMWA_EXTENDED_FRAME_BOUNDS excludes the invisible resize borders that
+    GetWindowRect includes, so the result measures the same visible frame the
+    browser itself reports as outerWidth/outerHeight.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    rect = wintypes.RECT()
+    hr = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+        wintypes.HWND(int(hwnd)),
+        wintypes.DWORD(9),  # DWMWA_EXTENDED_FRAME_BOUNDS
+        ctypes.byref(rect),
+        wintypes.DWORD(ctypes.sizeof(rect)),
+    )
+    if hr != 0:
+        raise PolicyError("os_error", "DwmGetWindowAttribute failed for the browser window")
+    return int(rect.left), int(rect.top), int(rect.right - rect.left), int(rect.bottom - rect.top)
+
+
+def _find_browser_window(tab_title: str) -> int:
+    """HWND of the single visible browser window titled for *tab_title*."""
+    import win32gui
+
+    needle = (tab_title or "").strip()[:48]
+    matches: list[int] = []
+
+    def _cb(hwnd: int, _extra) -> None:
+        try:
+            if not win32gui.IsWindowVisible(hwnd):
+                return
+            cls = win32gui.GetClassName(hwnd) or ""
+            if not (cls.startswith("Chrome_WidgetWin") or cls.startswith("MozillaWindowClass")):
+                return
+            title = win32gui.GetWindowText(hwnd) or ""
+            if needle and needle in title:
+                matches.append(int(hwnd))
+        except Exception:
+            return
+
+    win32gui.EnumWindows(_cb, None)
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise PolicyError(
+            "ambiguous_browser_window",
+            f"{len(matches)} browser windows show a tab titled like '{needle}'; focus one and retry",
+        )
+    raise PolicyError(
+        "browser_window_not_found",
+        f"no visible browser window matches the tab title '{needle}'",
+    )
+
+
+def _viewport_to_physical(
+    hwnd: int, metrics: dict[str, Any], vx: float, vy: float
+) -> tuple[int, int, dict[str, Any]]:
+    """Convert viewport CSS point (*vx*, *vy*) to physical screen coordinates.
+
+    Self-calibrating: the browser window's visible frame is measured through
+    Win32 in the exact coordinate space the OS cursor uses, while the page
+    reports its own outer/inner sizes in CSS pixels.  The measured ratio
+    converts every CSS measurement uniformly, so OS DPI scaling, browser zoom
+    and window chrome all cancel out of the final arithmetic.  Window-relative
+    offsets only are scaled - the window position itself comes from Win32, so
+    screenX/screenY inaccuracies never enter the result.
+    """
+    left, top, fw, fh = _dwm_frame_rect(hwnd)
+    try:
+        ow = float(metrics["outerWidth"])
+        oh = float(metrics["outerHeight"])
+        iw = float(metrics["innerWidth"])
+        ih = float(metrics["innerHeight"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise PolicyError("conversion_failed", f"page metrics incomplete: {exc}") from exc
+    if ow < 50 or oh < 50 or fw < 50 or fh < 50:
+        raise PolicyError(
+            "conversion_failed",
+            f"implausible window metrics (css {ow}x{oh}, frame {fw}x{fh})",
+        )
+    rx = fw / ow
+    ry = fh / oh
+    rel_x = max(0.0, (ow - iw) / 2.0) + float(vx)
+    rel_y = max(0.0, oh - ih) + float(vy)
+    cx = int(round(left + rel_x * rx))
+    cy = int(round(top + rel_y * ry))
+    diag = {
+        "ratio_x": round(rx, 4),
+        "ratio_y": round(ry, 4),
+        "frame": [left, top, fw, fh],
+        "device_pixel_ratio": metrics.get("devicePixelRatio"),
+    }
+    return cx, cy, diag
+
+
+def _browser_click_real_mouse(
+    config: PolicyConfig, params: dict[str, Any], mark_resolved: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Click through the real OS cursor at the element's measured screen point."""
+    raw = _bridge_call(config, "resolve_screen", params, timeout_s=_TIMEOUTS["click"])
+    if not isinstance(raw, dict) or raw.get("ok") is not True:
+        return _ok_result(config, raw)
+    result = raw.get("result") or raw
+    metrics = result.get("metrics") or {}
+    vx = result.get("viewport_x")
+    vy = result.get("viewport_y")
+    if vx is None or vy is None:
+        raise PolicyError("conversion_failed", "the bridge returned no viewport point")
+    hwnd = _find_browser_window(str(result.get("tab_title") or ""))
+    cx, cy, diag = _viewport_to_physical(hwnd, metrics, float(vx), float(vy))
+
+    import win32con
+    import win32gui
+
+    from . import desktop as _desktop
+
+    try:
+        if win32gui.IsIconic(hwnd):
+            win32gui.ShowWindow(hwnd, getattr(win32con, "SW_RESTORE", 9))
+        win32gui.SetForegroundWindow(hwnd)
+    except Exception:
+        pass  # foreground is best effort; the belongs-to hit test stays authoritative
+
+    import time
+
+    time.sleep(0.15)
+    hit = _desktop._window_from_point(cx, cy)
+    if hit and not _desktop._belongs_to(hwnd, hit):
+        raise PolicyError(
+            "target_obstructed",
+            f"the target point ({cx},{cy}) is covered by hwnd {hit}, not the browser window "
+            f"{hwnd}; nothing was clicked - bring the browser forward and retry",
+        )
+    click_result = _desktop.input_mouse_click(config, x=cx, y=cy)
+    out = {
+        "ok": True,
+        "method": "os_mouse",
+        "trusted": True,
+        "sent": True,
+        "x": cx,
+        "y": cy,
+        "hwnd": hwnd,
+        "viewport_x": vx,
+        "viewport_y": vy,
+        "resolved_by": result.get("resolved_by"),
+        "tab_title": result.get("tab_title"),
+        **diag,
+    }
+    if isinstance(click_result, dict):
+        out["mouse"] = {k: click_result[k] for k in ("x", "y") if k in click_result}
+    return out
+
+
 def browser_click(
     config: PolicyConfig,
     selector: str | None = None,
@@ -1826,6 +1985,7 @@ def browser_click(
     x: int | None = None,
     y: int | None = None,
     trusted: bool = False,
+    real_mouse: bool = False,
     mark: int | None = None,
     marks_id: str | None = None,
 ) -> dict[str, Any]:
@@ -1846,6 +2006,15 @@ def browser_click(
     falls back to the recorded rectangle centre (``via:
     "mark_rect_fallback"`` with ``ref_stale: true``).  ``mark`` is mutually
     exclusive with ``selector``/``ref``/``x``/``y``.
+    ``real_mouse=true`` is the final escalation rung: the element is resolved
+    like a normal click, but the press is delivered by the operating system's
+    real cursor at the element's physically measured screen position -
+    indistinguishable from the user's own hand, so no site can ignore it and
+    no debugging banner ever appears.  Use it when a click reports
+    ``possibly_ignored`` or a control visibly refuses to react.  The browser
+    window must be visible and unobstructed; honest errors otherwise
+    (``browser_window_not_found`` / ``ambiguous_browser_window`` /
+    ``target_obstructed``) mean nothing was clicked.
     """
     params: dict[str, Any] = {}
     mark_resolved: dict[str, Any] | None = None
@@ -1892,6 +2061,8 @@ def browser_click(
             raise PolicyError("invalid_argument", "x and y must be integers") from None
     if not params:
         raise PolicyError("invalid_argument", "provide a selector, a ref, or both x and y")
+    if real_mouse:
+        return _browser_click_real_mouse(config, params, mark_resolved)
     raw = _bridge_call(config, "click", params, timeout_s=_TIMEOUTS["click"])
     envelope = _ok_result(config, raw)
     if envelope.get("ok"):

@@ -655,7 +655,7 @@ async function screenPointForTab(tab, viewportX, viewportY, deadlineMs) {
   // page's own window.screenX/screenY describe for a normal (non-maximized)
   // window. The viewport origin inside that frame is the non-client width and
   // the browser chrome (toolbar/tabstrip) height: outer - inner.
-  const chromeX = metrics ? Math.max(0, (metrics.outerWidth || 0) - (metrics.innerWidth || 0)) : 0;
+  const chromeX = metrics ? Math.max(0, Math.round(((metrics.outerWidth || 0) - (metrics.innerWidth || 0)) / 2)) : 0;
   const chromeY = metrics ? Math.max(0, (metrics.outerHeight || 0) - (metrics.innerHeight || 0)) : 0;
   let originX = null;
   let originY = null;
@@ -2658,6 +2658,60 @@ const handlers = {
     return base;
   },
 
+  // Pure resolution for real-OS-mouse clicking: resolves exactly like click
+  // (ref/selector/text/x/y) but dispatches NO input. Returns the viewport point
+  // plus the page/window metrics the daemon needs for its own calibrated
+  // physical-screen conversion (DPI/zoom cancel through the measured ratio).
+  async resolve_screen(params) {
+    const tab = await resolveTab(params);
+    let x = Number(params.x);
+    let y = Number(params.y);
+    let resolvedBy = 'coordinates';
+    let resolved = null;
+    if (params.ref !== undefined && params.ref !== null) {
+      const hit = await GeraldObserverHost.resolveForAction(tab.id, params.ref, 'click');
+      x = Number(hit.point ? hit.point.x : (hit.rect ? hit.rect.x : 0));
+      y = Number(hit.point ? hit.point.y : (hit.rect ? hit.rect.y : 0));
+      resolvedBy = 'ref';
+      resolved = { ref: String(params.ref), epoch: hit.epoch, scrolled: !!hit.scrolled };
+      if (hit.obscuredBy) resolved.occluded_by = hit.obscuredBy;
+    } else if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      let mode = '';
+      let value = '';
+      if (params.selector) {
+        mode = 'selector';
+        value = String(params.selector);
+      } else if (params.text) {
+        mode = 'text';
+        value = String(params.text);
+      } else {
+        throw makeError('invalid_target', 'x/y, selector, text or ref is required', { sent: false });
+      }
+      const rect = await runInPage(tab.id, targetRectFn, [mode, value], params.deadline_ms);
+      if (rect && rect.__error === 'invalid_selector') {
+        throw makeError('invalid_selector', 'selector could not be parsed', { sent: false });
+      }
+      if (!rect) throw makeError('target_not_found', 'clickable target not found', { sent: false });
+      x = rect.x;
+      y = rect.y;
+      resolvedBy = mode;
+    }
+    const metrics = await readPageMetrics(tab.id, params.deadline_ms);
+    if (!metrics) {
+      throw makeError('unscriptable_page', 'page metrics unavailable (chrome://, PDF, ...)', { sent: false });
+    }
+    return {
+      tab_id: tab.id,
+      viewport_x: x,
+      viewport_y: y,
+      resolved_by: resolvedBy,
+      resolved: resolved || undefined,
+      metrics: metrics,
+      tab_title: tab.title || '',
+      window_id: tab.windowId,
+      url: tab.url || '',
+    };
+  },
   // Click. Default path is DOM (no debugger, no infobar); `trusted:true` uses
   // CDP Input.dispatchMouseEvent. `ref` resolves through the observer registry
   // and a stale ref is an honest `stale_ref` error with sent:false.
