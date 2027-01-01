@@ -272,7 +272,7 @@ class ToolforgeCatalogTests(unittest.TestCase):
         ):
             self.assertIn(name, CANONICAL_TOOLS)
         # 91 + the 3 Devin session-bridge tools.
-        self.assertEqual(len(CANONICAL_TOOLS), 94)
+        self.assertEqual(len(CANONICAL_TOOLS), 95)
         self.assertEqual(
             {n for n in CANONICAL_TOOLS if n.startswith("toolforge_")},
             {

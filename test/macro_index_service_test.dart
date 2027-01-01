@@ -150,6 +150,11 @@ void main() {
       expect(kGeraldBaseSystemPrompt, contains('MACRO_INDEX'));
       expect(kGeraldBaseSystemPrompt, contains('semantically named'));
       expect(kGeraldBaseSystemPrompt, contains('Never write secrets into macros'));
+      // Visibility discipline: open/show requests are visible by default via
+      // app_open; silent execution is the exception for research subtasks.
+      expect(kGeraldBaseSystemPrompt, contains('VISIBLE by default'));
+      expect(kGeraldBaseSystemPrompt, contains('app_open'));
+      expect(kGeraldBaseSystemPrompt, contains('Silent/background'));
     });
 
     test('builder fences the macro index as data', () {

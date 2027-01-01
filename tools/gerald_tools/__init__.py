@@ -13,6 +13,7 @@ from __future__ import annotations
 import time
 from typing import Any, Callable, Mapping
 
+from . import appopen as _appopen
 from . import audit as _audit
 from . import browser as _browser
 from . import desktop as _desktop
@@ -66,6 +67,7 @@ CANONICAL_TOOLS: tuple[str, ...] = (
     "fs_delete_path",
     # terminal / processes
     "shell_run_command",
+    "app_open",
     "proc_list",
     "proc_kill",
     "sys_info",
@@ -474,6 +476,11 @@ def build_mcp_server(config: PolicyConfig | None = None):
         "shell_run_command",
         "Run a guarded command inside an allowed root (argv list preferred; command string also accepted). Destructive commands are denied and output is bounded.",
         _terminal.shell_run_command,
+    )
+    register(
+        "app_open",
+        "Open a file, folder, URL or application VISIBLY on the user's desktop with its default handler (folder in Explorer, document in its app, URL in the browser) and return immediately. This is the correct tool whenever the user asks to open/show/launch something they should SEE — shell_run_command is the silent path and must not be used for visible opens (GUI launches through it hang). Fire-and-forget: the result only proves the launch was accepted; confirm the window actually appeared with win_list or desktop_observe before claiming it is open. Params: target (path/URL/executable), optional arguments string, optional workdir.",
+        _appopen.app_open,
     )
     register(
         "proc_list",

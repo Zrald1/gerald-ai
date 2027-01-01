@@ -76,9 +76,9 @@ class CatalogCountTests(unittest.TestCase):
     def test_catalog_is_capped_at_90_names(self) -> None:
         # 91 + the 3 Devin session-bridge tools (devin_sessions,
         # devin_send_to_session, devin_spawn_session).
-        self.assertLessEqual(len(CANONICAL_TOOLS), 94)
-        self.assertEqual(len(CANONICAL_TOOLS), 94)
-        self.assertEqual(len(set(CANONICAL_TOOLS)), 94)
+        self.assertLessEqual(len(CANONICAL_TOOLS), 95)
+        self.assertEqual(len(CANONICAL_TOOLS), 95)
+        self.assertEqual(len(set(CANONICAL_TOOLS)), 95)
 
     def test_catalog_contains_no_delegate_tool(self) -> None:
         """The delegation tools are Dart-local; the daemon does not expose them."""
