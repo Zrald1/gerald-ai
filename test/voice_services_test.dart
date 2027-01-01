@@ -62,6 +62,31 @@ void main() {
     });
   });
 
+  group('Gerald system prompt self-extension directive', () {
+    test('tells the model to write a script instead of declining', () {
+      const prompt = kGeraldBaseSystemPrompt;
+      // The tool list is a starting point, never a limit.
+      expect(prompt, contains('Self-extension'));
+      expect(prompt, contains('never a limit'));
+      expect(prompt, contains('write the tool yourself'));
+      // The concrete mechanism: a Python script, run, verified, iterated.
+      expect(prompt, contains('Python script'));
+      expect(prompt, contains('tools/user_generated/'));
+      expect(prompt, contains('README'));
+      expect(prompt, contains('composing a script'));
+      // Honesty: never fabricate an execution result.
+      expect(prompt, contains('never report an execution result you did not observe'));
+    });
+
+    test('the directive is also in the built prompt with a digest', () {
+      final built = buildGeraldSystemPrompt(contextDigest: 'a prior note');
+      expect(built, contains('Self-extension'));
+      expect(built, contains('tools/user_generated/'));
+      // And the untrusted-context framing is untouched.
+      expect(built, contains('GERALD_CONTEXT'));
+    });
+  });
+
   group('VoiceSettings', () {
     test('uses Muse Ember 1.1 as the default Meta model', () {
       const settings = VoiceSettings();

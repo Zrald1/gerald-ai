@@ -82,6 +82,7 @@ _MEMORY_TOOLS = {
 _DEVIN_TOOLS = {
     "devin_status", "devin_list_sessions", "devin_read_session",
     "devin_task_progress", "devin_mailbox_status", "devin_send_message",
+    "devin_sessions", "devin_send_to_session", "devin_spawn_session",
 }
 
 
@@ -115,11 +116,11 @@ class CanonicalToolTests(unittest.TestCase):
         )
         self.assertEqual(set(CANONICAL_TOOLS), expected)
         self.assertEqual(len(CANONICAL_TOOLS), len(expected))
-        self.assertEqual(len(CANONICAL_TOOLS), 91)
+        self.assertEqual(len(CANONICAL_TOOLS), 94)
         self.assertEqual(len(_CORE_TOOLS), 40)
         self.assertEqual(len(_BROWSER_TOOLS), 33)
         self.assertEqual(len(_MEMORY_TOOLS), 5)
-        self.assertEqual(len(_DEVIN_TOOLS), 6)
+        self.assertEqual(len(_DEVIN_TOOLS), 9)
         self.assertEqual(len(_VISION_TOOLS), 2)
         self.assertEqual(len(_TOOLFORGE_TOOLS), 5)
         # Wave C landed as one contiguous block of 5 names.

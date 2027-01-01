@@ -460,6 +460,27 @@ void main() {
       expect(text, contains('- `get_weather`: Get the current weather.'));
       expect(text, contains('- `lookup_order`: Look up an order. Second line.'));
     });
+
+    test('appends the self-extension directive after the capability list', () {
+      final text = buildDelegationInstructions([
+        (name: 'get_weather', description: 'Get the current weather.'),
+      ]);
+      // The capability list still leads, byte-for-byte.
+      expect(text, startsWith('## Delegated Backend Capabilities\n'));
+      expect(text, contains('## Self-Extension'));
+      // The model must not treat the list as the full capability surface.
+      expect(text, contains('never a limit'));
+      expect(text, contains('write a Python script'));
+      expect(text, contains('tools/user_generated/'));
+      expect(text, contains('never fabricate results'));
+      // The directive survives an EMPTY tool list (a degraded backend still
+      // must not dead-end the user).
+      final empty = buildDelegationInstructions(
+        const <({String name, String description})>[],
+      );
+      expect(empty, contains('## Self-Extension'));
+      expect(kSelfExtensionDelegationNote, contains('## Self-Extension'));
+    });
   });
 
   group('realtime voice id', () {

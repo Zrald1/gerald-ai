@@ -18,6 +18,7 @@ from . import browser as _browser
 from . import desktop as _desktop
 from . import desktop_observe as _desktop_observe
 from . import devin as _devin
+from . import devin_bridge as _devin_bridge
 from . import files as _files
 from . import macros as _macros
 from . import memory as _memory
@@ -39,6 +40,9 @@ _TOOL_SENSITIVE_ARGUMENTS: dict[str, frozenset[str]] = {
     # The mailbox message body must never reach the audit log (only its
     # length and the resolved path are recorded, by the tool itself).
     "devin_send_message": frozenset({"text"}),
+    # Session-bridge message bodies are user/model content: never audit them.
+    "devin_send_to_session": frozenset({"message"}),
+    "devin_spawn_session": frozenset({"prompt"}),
     # Model-authored source code: the manifest + toolforge result keep the
     # name, schema and sha256, but the code itself must stay out of the log.
     "toolforge_create": frozenset({"python_code"}),
@@ -137,6 +141,10 @@ CANONICAL_TOOLS: tuple[str, ...] = (
     "devin_mailbox_status",
     # devin bridge (approval-gated mailbox write)
     "devin_send_message",
+    # devin session bridge: live registry + CLI delivery
+    "devin_sessions",
+    "devin_send_to_session",
+    "devin_spawn_session",
     # ---- vision (safe read) ----
     "view_image",
     "view_images",
@@ -776,6 +784,23 @@ def build_mcp_server(config: PolicyConfig | None = None):
         "devin_send_message",
         "Append one '## Governor message' entry to a resolved Devin mailbox markdown file (approval required; rejects empty, oversized, secret-looking or heading-forging text; never echoes the message back).",
         _devin.devin_send_message,
+    )
+
+    # ---- devin session bridge (read-only + guarded writes) -----------------
+    register(
+        "devin_sessions",
+        "List every Devin session registered on this machine — id, title, workdir, state (live = open window with a live PID, idle = closed but resumable, stale = dead lock file) and last activity. Read from the same on-disk registry the devin-governor MCP server uses: the read-only Devin CLI session DB plus its session_locks PID files. Optional workdir filters to that folder subtree; limit is 1..50 (default 20).",
+        _devin_bridge.devin_sessions,
+    )
+    register(
+        "devin_send_to_session",
+        "Send a follow-up prompt into a Devin session's chatbox by resuming it headlessly: 'devin -r <session-id> -p <message> --permission-mode accept-edits --respect-workspace-trust false'. The message is passed as ONE argv element (never a shell string), is capped at 2000 characters, is never echoed back or audit-logged, and secret-looking text is refused. session_id defaults to the most recent session in the Gerald project workdir; the send is bounded by a 60 s timeout (devin_timeout is reported honestly). CONCURRENCY CAVEAT: resuming a 'live' session puts two writers on one transcript — the result reports concurrent_writer_risk=true for those; the governor's mailbox path (devin_send_message) remains available. Honest failures: session_not_found, message_too_long, secret_in_message, devin_missing, devin_timeout, devin_send_failed, os_error.",
+        _devin_bridge.devin_send_to_session,
+    )
+    register(
+        "devin_spawn_session",
+        "Start a NEW headless Devin session in a working directory (default the Gerald project): 'devin -p <prompt> --permission-mode accept-edits --respect-workspace-trust false'. Detached fire-and-forget — returns as soon as the process is spawned (spawned + pid) and never waits for the session; any early launch error is reported honestly (devin_missing, os_error, path_not_found). The prompt is ONE argv element, capped at 2000 characters, never echoed back or audit-logged.",
+        _devin_bridge.devin_spawn_session,
     )
 
     # ---- vision (safe read) ------------------------------------------------

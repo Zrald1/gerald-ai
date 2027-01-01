@@ -775,9 +775,22 @@ class MuseRealtimeSession {
   }
 }
 
+/// The self-extension directive appended to the realtime delegation
+/// instructions: the listed capabilities are a starting point, never a limit.
+const String kSelfExtensionDelegationNote =
+    '\n## Self-Extension\n\n'
+    'The list above is never a limit. When no listed tool fits the request, '
+    'delegate it anyway: the backend can write a Python script with its file '
+    'and terminal tools, run it, verify the output, iterate on failure, and '
+    'report the real result. Persisted scripts live in tools/user_generated/ '
+    'with a README index entry. Never say a capability is missing without '
+    'first considering writing a script, and never fabricate results.\n';
+
 /// Builds `session.delegation_instructions` in the documented shape:
 /// a markdown list under `## Delegated Backend Capabilities`, one
-/// `` - `tool`: description `` line per capability.
+/// `` - `tool`: description `` line per capability, followed by the
+/// self-extension directive so the voice model never declines a task just
+/// because the tool list has no matching entry.
 String buildDelegationInstructions(Iterable<({String name, String description})> tools) {
   final buffer = StringBuffer('## Delegated Backend Capabilities\n\n');
   buffer.write('The backend can use these tools:\n');
@@ -788,5 +801,6 @@ String buildDelegationInstructions(Iterable<({String name, String description})>
         : description;
     buffer.write('- `${tool.name}`: $bounded\n');
   }
+  buffer.write(kSelfExtensionDelegationNote);
   return buffer.toString();
 }

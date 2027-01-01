@@ -122,10 +122,11 @@ class _Base(unittest.TestCase):
 
 
 class RegistrationTests(_Base):
-    def test_tool_is_registered_and_catalog_is_90(self):
+    def test_tool_is_registered_and_catalog_is_94(self):
         self.assertIn("desktop_observe", CANONICAL_TOOLS)
-        self.assertEqual(len(CANONICAL_TOOLS), 91)
-        self.assertEqual(len(set(CANONICAL_TOOLS)), 91)
+        # 91 + the 3 Devin session-bridge tools.
+        self.assertEqual(len(CANONICAL_TOOLS), 94)
+        self.assertEqual(len(set(CANONICAL_TOOLS)), 94)
         self.assertTrue(callable(observe.desktop_observe))
 
     def test_descriptions_document_refs_and_reasons(self):

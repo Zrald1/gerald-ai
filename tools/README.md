@@ -30,6 +30,8 @@ desktop_observe.py      # desktop_observe: UIA realtime tree cache (refs, epochs
     browser.py              # browser_* tools (32, incl. browser_observe + browser_pair + browser_setup + browser_silent)
     memory.py               # memory_* daily context tools (5)
     devin.py                # devin_* bridge tools (6): read-only Devin state + mailbox append
+    devin_bridge.py         # devin session bridge (3): registry listing + CLI send/spawn
+  user_generated/           # scripts Gerald wrote itself at runtime (README index)
   tests/                    # unittest suite + raw stdio smoke test
 ```
 
@@ -74,6 +76,9 @@ written to stdout; logs go to stderr.
 | `GERALD_BROWSER_MAX_TEXT` | page/search text cap in characters (500–60000, default 20000) |
 | `GERALD_CONTEXT_DIR` | override the daily context folder (default `Documents/Gerald Context`) |
 | `GERALD_DEVIN_DB_PATH` | Devin CLI session database, opened read-only (default `%APPDATA%/devin/cli/sessions.db`) |
+| `GERALD_DEVIN_EXE` | `devin` CLI binary the session-bridge tools execute (default `%LOCALAPPDATA%/Programs/Devin/resources/app/extensions/windsurf/devin/bin/devin.exe`) |
+| `GERALD_DEVIN_PROJECT_DIR` | default workdir for `devin_send_to_session` / `devin_spawn_session` (default `C:/Users/Zrald/Gerald-ai/gerald_overlay`) |
+| `GERALD_DEVIN_SEND_TIMEOUT_S` | `devin_send_to_session` timeout in seconds, clamped 5–300 (default 60) |
 | `GERALD_DEVIN_MAILBOX_DIR` | Devin governor mailbox folder (default `C:/Users/Zrald/mycall/extensiondevin/runtime/mailbox`) |
 | `GERALD_TASK_LOOP_PATH` | Devin task-loop file (default `C:/Users/Zrald/Gerald-ai/.devin/task-loop.json`) |
 
@@ -82,7 +87,7 @@ Default allowed roots (when `GERALD_ALLOWED_ROOTS` is unset):
 `C:/Users/Zrald/Downloads`, `C:/Users/Zrald/Gerald-ai`. Missing roots are
 ignored.
 
-## Tool surface (91 canonical tools)
+## Tool surface (94 canonical tools)
 
 Read/safe — always allowed, path-confined:
 `fs_list_directory`, `fs_read_file`, `fs_find_files`, `fs_search_text`,
@@ -94,7 +99,7 @@ Read/safe — always allowed, path-confined:
 `browser_wait_for`, `browser_list_windows`, `browser_get_window`,
 `browser_get_tab_metrics`, `memory_status`, `memory_read_recent`,
 `devin_status`, `devin_list_sessions`, `devin_read_session`,
-`devin_task_progress`, `devin_mailbox_status`.
+`devin_task_progress`, `devin_mailbox_status`, `devin_sessions`.
 
 Guarded writes — auto-allowed only inside allowed roots (for browser tools:
 only allowlisted URLs, only Gerald-owned tabs):
@@ -111,7 +116,8 @@ clipboard — never the token) — bounded local side effects, so they need no
 approval card), `browser_window_update`, `browser_window_create`,
 `browser_detach_tabs`, `browser_move_tab`, `browser_focus_window`,
 `browser_restore_windows`,
-`memory_append_entry`, `memory_write_daily_summary`, `memory_update_current`.
+`memory_append_entry`, `memory_write_daily_summary`, `memory_update_current`,
+`devin_send_to_session`, `devin_spawn_session`.
 
 High risk — the Flutter app always requires explicit user approval before it
 calls these:
@@ -765,9 +771,75 @@ that leaves these tools is escape-stripped (ANSI CSI/OSC and control
 characters) and redacted (`sk-*`, `ghp_*`, AWS `AKIA*`, bearer tokens,
 `password=`/`token=`/`api_key=` assignments, long hex/base64 blobs).
 
+### Session bridge (`devin_sessions`, `devin_send_to_session`, `devin_spawn_session`)
+
+These three tools (`gerald_tools/devin_bridge.py`) talk to the Devin **session
+registry and CLI**, not the mailbox. They read the same on-disk registry the
+`devin-governor` MCP server reads, so the states agree with it exactly.
+
+| Source | Default | Override |
+| --- | --- | --- |
+| Session registry (SQLite) | `%APPDATA%/devin/cli/sessions.db` | `GERALD_DEVIN_DB_PATH` |
+| Liveness locks | `%APPDATA%/devin/cli/session_locks/<id>.lock` | same root as the DB |
+| `devin` CLI binary | `%LOCALAPPDATA%/Programs/Devin/resources/app/extensions/windsurf/devin/bin/devin.exe` | `GERALD_DEVIN_EXE` |
+| Default workdir | `C:/Users/Zrald/Gerald-ai/gerald_overlay` | `GERALD_DEVIN_PROJECT_DIR` |
+
+State mapping (`source: "registry_db+session_locks"`): a `<id>.lock` file whose
+text is a **live** PID is `live`; a lock file that is unreadable or names a dead
+PID is `stale`; no lock file at all is `idle`.
+
+* `devin_sessions(workdir=None, limit=20)` — **read-only**. Every visible
+  session (hidden ones excluded) newest-first: `id`, `title`, `workdir`,
+  `state`, `pid`, `model`, `agent_mode`, `created_at`, `last_activity`.
+  `workdir` filters to that folder and its subfolders; `limit` is clamped to
+  1–50. The response reports `count`, `total`, `truncated` and per-state
+  `counts`.
+* `devin_send_to_session(message, session_id=None, workdir=None,
+  timeout_s=None)` — **guarded write, audited, no approval card.** Delivers the
+  message into the session's chatbox by resuming it headlessly:
+
+  ```text
+  devin -r <session-id> -p <message> --permission-mode accept-edits \
+        --respect-workspace-trust false
+  ```
+
+  `message` is passed as **one argv element** — never a shell string, so
+  quotes, `&&`, `$(…)` and backticks are inert. `session_id` defaults to the
+  most recent session in the Gerald project workdir; `workdir` filters the
+  selection. The send is bounded by a 60 s timeout (clamped 5–300 s,
+  `GERALD_DEVIN_SEND_TIMEOUT_S`). Returns `sent`, `session_id`, `state`,
+  `concurrent_writer_risk`, `message_chars`, `permission_mode` and a redacted
+  `stderr_tail` / `stdout_tail`. The message body is never echoed back and
+  never written to the audit log (`_TOOL_SENSITIVE_ARGUMENTS` masks it).
+  Refusals: empty message (`invalid_argument`), over 2 000 chars
+  (`message_too_long`), secret-looking text (`secret_in_message`). Failures:
+  `devin_timeout`, `devin_missing`, `devin_send_failed` (with `returncode`),
+  `session_not_found`, `os_error`.
+* `devin_spawn_session(prompt, workdir=None)` — **guarded write, audited, no
+  approval card.** Starts a NEW headless session:
+
+  ```text
+  devin -p <prompt> --permission-mode accept-edits \
+        --respect-workspace-trust false
+  ```
+
+  It is **detached and fire-and-forget**: `CREATE_NO_WINDOW |
+  DETACHED_PROCESS` on Windows, its own session on POSIX, stdin/stdout/stderr
+  at `DEVNULL`, and it returns as soon as the process exists (`spawned: true`
+  + `pid`). It never waits for the session to finish — poll `devin_sessions`
+  for the new session's state. Early launch failures are honest:
+  `devin_missing`, `os_error`, `path_not_found` (workdir missing).
+
+**Concurrency caveat (documented in the tool description too).** Resuming a
+`live` session opens a **second writer** on a transcript that an open Devin
+window is also writing — the `devin-governor` skill warns about this. Direct
+send is the default because the user asked for chatbox delivery; every result
+reports `concurrent_writer_risk: true` for a `live` target, and the mailbox
+path (`devin_send_message`) stays available when the user prefers it.
+
 Deferred (deliberately not exposed): `devin_send`, `devin_spawn`,
-`devin_job_status` — those execute or queue work and need a separate policy
-design.
+`devin_job_status` — those are the governor MCP server's own tool names;
+Gerald's daemon exposes the `devin_*` names above instead.
 
 ## Safety model
 
@@ -865,6 +937,15 @@ every refusal (`devin_db_missing`, `session_not_found`, `task_loop_not_found`,
 `mailbox_target_required`, `message_too_long`, `mailbox_injection`,
 `secret_in_message`, `mailbox_file_full`, `path_traversal`) plus the guarantee
 that the message body never lands in the audit log.
+
+The session-bridge suite (`tests/test_devin_bridge_cli.py`) mocks every
+subprocess call and runs against a temp SQLite registry plus a temp
+`session_locks` folder: the live/idle/stale state mapping, newest-first
+ordering and workdir filtering, argv safety (a message full of shell
+metacharacters arrives as ONE argv element unchanged), the 60 s timeout path
+(`devin_timeout`, no hang), non-zero exit (`devin_send_failed` + `stderr_tail`),
+a missing binary (`devin_missing`), message caps/refusals, detached spawn
+confirmation, and no secret or message body ever appearing in a result payload.
 
 The `websockets` package is required for the bridge tests; when it is missing
 those tests skip instead of failing.
