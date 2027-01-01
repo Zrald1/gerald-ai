@@ -93,8 +93,12 @@ class MacroIndexService {
       if (entries.isEmpty) return '';
       final buffer = StringBuffer();
       for (final entry in entries) {
+        final trigger = entry.firstTrigger.isEmpty
+            ? ''
+            : ' — e.g. "${entry.firstTrigger}"';
         final line = '- ${entry.name} (${entry.stepCount} steps'
-            '${entry.requiresApproval ? ', approval required' : ''})\n';
+            '${entry.requiresApproval ? ', approval required' : ''}'
+            '$trigger)\n';
         if (buffer.length + line.length > kMaxSectionChars) break;
         buffer.write(line);
       }
@@ -122,6 +126,19 @@ class MacroIndexService {
         final name = (decoded['name'] as String? ?? '').trim();
         final steps = decoded['steps'];
         if (name.isEmpty || steps is! List) continue;
+        var firstTrigger = '';
+        final triggers = decoded['triggers'];
+        if (triggers is List) {
+          for (final trigger in triggers) {
+            if (trigger is String && trigger.trim().isNotEmpty) {
+              firstTrigger = trigger.trim();
+              if (firstTrigger.length > 90) {
+                firstTrigger = firstTrigger.substring(0, 90);
+              }
+              break;
+            }
+          }
+        }
         entries.add(
           _MacroEntry(
             name: name.length > kMaxNameChars
@@ -130,6 +147,7 @@ class MacroIndexService {
             stepCount: steps.length,
             requiresApproval: decoded['requires_approval'] == true,
             createdAt: decoded['created_at'] as String? ?? '',
+            firstTrigger: firstTrigger,
           ),
         );
       } catch (_) {
@@ -149,9 +167,11 @@ class _MacroEntry {
     required this.stepCount,
     required this.requiresApproval,
     required this.createdAt,
+    this.firstTrigger = '',
   });
   final String name;
   final int stepCount;
   final bool requiresApproval;
   final String createdAt;
+  final String firstTrigger;
 }

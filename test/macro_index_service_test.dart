@@ -146,10 +146,10 @@ void main() {
   group('system prompt macro discipline', () {
     test('base prompt instructs replay-first and compile-on-success', () {
       expect(kGeraldBaseSystemPrompt, contains('toolforge_replay'));
-      expect(kGeraldBaseSystemPrompt, contains('the second time'));
+      expect(kGeraldBaseSystemPrompt, contains('faster next time'));
       expect(kGeraldBaseSystemPrompt, contains('MACRO_INDEX'));
       expect(kGeraldBaseSystemPrompt, contains('semantically named'));
-      expect(kGeraldBaseSystemPrompt, contains('Never write secrets into a macro'));
+      expect(kGeraldBaseSystemPrompt, contains('Never write secrets into macros'));
     });
 
     test('builder fences the macro index as data', () {

@@ -376,6 +376,7 @@ class Recorder:
             verify = {"kind": "ok"}
         step: dict[str, Any] = {
             "i": index,
+            "seq": seq,
             "tool": str(tool),
             "args": redacted,
             "ok": ok,
@@ -488,6 +489,82 @@ def validate_name(name: Any) -> str:
     return candidate
 
 
+VAR_KEY_RE = re.compile(r"^(\d+)\.([A-Za-z0-9_]+)$")
+MAX_TRIGGERS = 8
+MAX_TRIGGER_CHARS = 200
+MAX_VAR_NAME_CHARS = 40
+MAX_VAR_DESC_CHARS = 200
+
+
+def _validate_triggers(triggers: Sequence[str] | None) -> list[str]:
+    """Bounded, deduped trigger templates; anything malformed is MacroError."""
+    out: list[str] = []
+    for raw in (triggers or []):
+        if not isinstance(raw, str):
+            raise MacroError("macro_invalid", "triggers must be strings")
+        cleaned = " ".join(raw.split())
+        if not cleaned:
+            continue
+        if len(cleaned) > MAX_TRIGGER_CHARS:
+            raise MacroError("macro_invalid", f"trigger too long: {cleaned[:40]}")
+        if cleaned not in out:
+            out.append(cleaned)
+        if len(out) > MAX_TRIGGERS:
+            raise MacroError("macro_invalid", f"at most {MAX_TRIGGERS} triggers")
+    return out
+
+
+def _apply_declared_variables(
+    steps: list[dict[str, Any]],
+    variables: Mapping[str, Mapping[str, Any]] | None,
+) -> dict[str, dict[str, str]]:
+    """Rewrite caller-declared ``<seq>.<arg>`` literals into ``{{var:...}}``
+    placeholders, reusing the secret-redaction contract so replay fails closed
+    (``missing_redacted_arg``) when a variable is not supplied.  Returns the
+    validated variable metadata keyed by the same ``<seq>.<arg>`` key."""
+    validated: dict[str, dict[str, str]] = {}
+    for key, meta in (variables or {}).items():
+        match = VAR_KEY_RE.match(str(key).strip())
+        if not match:
+            raise MacroError(
+                "macro_invalid", f"variable key must look like '<seq>.<arg>': {key!r}"
+            )
+        if not isinstance(meta, Mapping):
+            raise MacroError("macro_invalid", f"variable {key} metadata must be a mapping")
+        var_name = str(meta.get("name") or "").strip()
+        var_desc = str(meta.get("description") or "").strip()
+        if not var_name or len(var_name) > MAX_VAR_NAME_CHARS:
+            raise MacroError("macro_invalid", f"variable {key} needs a bounded name")
+        if len(var_desc) > MAX_VAR_DESC_CHARS:
+            raise MacroError("macro_invalid", f"variable {key} description too long")
+        seq, arg = int(match.group(1)), match.group(2)
+        target = None
+        for step in steps:
+            if int(step.get("seq", -1)) == seq:
+                target = step
+                break
+        if target is None:
+            raise MacroError(
+                "macro_invalid", f"variable {key} references a step that was not recorded"
+            )
+        step_args = target.get("args")
+        if not isinstance(step_args, dict) or arg not in step_args:
+            raise MacroError(
+                "macro_invalid", f"variable {key} references an argument the step never had"
+            )
+        existing = step_args[arg]
+        if isinstance(existing, str) and VAR_PLACEHOLDER_RE.match(existing):
+            raise MacroError(
+                "macro_invalid", f"variable {key} is already redacted as a secret"
+            )
+        step_args[arg] = "{{var:%d.%s}}" % (seq, arg)
+        redacted = target.setdefault("redacted_args", [])
+        if key not in redacted:
+            redacted.append(key)
+        validated[key] = {"name": var_name, "description": var_desc}
+    return validated
+
+
 def compile_macro(
     recorder: Recorder,
     name: str,
@@ -496,6 +573,8 @@ def compile_macro(
     available_tools: Iterable[str] | None = None,
     preconditions: Sequence[Mapping[str, Any]] | None = None,
     checkpoints: Sequence[Mapping[str, Any]] | None = None,
+    triggers: Sequence[str] | None = None,
+    variables: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Turn a finished recording into a validated macro document."""
     macro_name = validate_name(name)
@@ -523,16 +602,20 @@ def compile_macro(
         clean.pop("error", None)
         steps.append(clean)
     steps.sort(key=lambda item: int(item["i"]))
+    clean_steps = [dict(s) for s in steps]
+    validated_vars = _apply_declared_variables(clean_steps, variables)
     macro: dict[str, Any] = {
         "version": MACRO_VERSION,
         "name": macro_name,
+        "triggers": _validate_triggers(triggers),
+        "variables": validated_vars,
         "created_at": _utc_now_iso(),
         "requires_approval": bool(requires_approval),
         "fragile_steps": fragile_steps,
         "preconditions": [dict(p) for p in (preconditions or [])],
         "checkpoints": [dict(c) for c in (checkpoints or [])],
-        "steps": steps,
-        "step_count": len(steps),
+        "steps": clean_steps,
+        "step_count": len(clean_steps),
     }
     return macro
 

@@ -748,6 +748,8 @@ def toolforge_record(
     name: str | None = None,
     save: bool = False,
     max_steps: int | None = None,
+    triggers: list[str] | None = None,
+    variables: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Record live tool calls into a replayable macro (approval-gated).
 
@@ -822,7 +824,9 @@ def toolforge_record(
         }
     try:
         target = _macros.validate_name(target_name)
-        macro = _macros.compile_macro(recorder, target)
+        macro = _macros.compile_macro(
+            recorder, target, triggers=triggers, variables=variables
+        )
         path = _macros.save_macro(macro)
     except _macros.MacroError as exc:
         return _error_envelope(exc.code, exc.message)
