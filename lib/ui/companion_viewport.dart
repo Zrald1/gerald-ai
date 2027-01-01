@@ -63,7 +63,10 @@ class CompanionViewport extends StatefulWidget {
 
 class _CompanionViewportState extends State<CompanionViewport> {
   GeraldSceneController _controller =
-      GeraldSceneController(purpleAssetPath: '');
+      GeraldSceneController(
+        purpleAssetPath: 'assets/earth_planet.glb',
+        planetMode: true,
+      );
 
   /// Sink for the per-pixel click-through mask.
   late final ViewportHitMaskService _hitMask =
@@ -226,7 +229,10 @@ class _CompanionViewportState extends State<CompanionViewport> {
   void _retry() {
     final old = _controller;
     old.removeListener(_handleControllerChanged);
-    final fresh = GeraldSceneController(purpleAssetPath: '')
+    final fresh = GeraldSceneController(
+        purpleAssetPath: 'assets/earth_planet.glb',
+        planetMode: true,
+      )
       ..spinning = widget.spinning.value
       ..presenterMode = widget.presenterMode?.value ?? false
       ..activeCue = widget.toolCue?.value;

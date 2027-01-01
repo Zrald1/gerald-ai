@@ -95,6 +95,7 @@ flutter:
   assets:
     - assets/gerald3d.glb
     - assets/space_station_ring.glb
+    - assets/earth_planet.glb
     - assets/purple_sphere.glb
     - assets/cursor_arrow_3d_model.glb
     # Offline wake-word (Wakekit/openWakeWord ONNX) models, see

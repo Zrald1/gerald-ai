@@ -100,6 +100,7 @@ class GeraldSceneController extends ChangeNotifier {
     this.blueAssetPath = defaultBlueAssetPath,
     this.purpleAssetPath = defaultPurpleAssetPath,
     this.cursorAssetPath = defaultCursorAssetPath,
+    this.planetMode = false,
     bool spinning = true,
   }) : _spinning = spinning {
     // No skybox: the scene clears to transparent so a transparent window shows
@@ -211,7 +212,14 @@ class GeraldSceneController extends ChangeNotifier {
 
   /// Single-body composition mode: an empty [purpleAssetPath] retires the
   /// orbiter, so the primary model holds the centre stage permanently.
-  bool get _solo => purpleAssetPath.trim().isEmpty;
+  bool get _solo => purpleAssetPath.trim().isEmpty && !planetMode;
+
+  /// Planet composition mode: the primary (ring) model encircles the
+  /// secondary (planet) model — both centred, both rotating independently
+  /// about their own axes under a shared static tilt, Saturn-style.
+  /// Independent pivot chains keep the spin rates untangled (the three.js
+  /// ring-around-planet pattern).
+  final bool planetMode;
 
   /// Rendered radius of the primary body in single-body mode — larger than
   /// [_centreBodyRadius] because no orbiter needs framing room, yet still
@@ -586,6 +594,10 @@ class GeraldSceneController extends ChangeNotifier {
     // its edge; 1 => purple is centred and blue orbits. The cosine keeps the
     // turnaround at both extremes smooth (zero velocity, no snap) and makes the
     // cycle reverse on its own.
+    if (planetMode) {
+      _applyPlanetPose();
+      return;
+    }
     if (_solo) {
       // Single-body composition: the primary model holds the centre stage at
       // its solo radius permanently — no role interchange, no orbiter.
@@ -601,6 +613,60 @@ class GeraldSceneController extends ChangeNotifier {
 
     _applyBody(_blue, centreWeight: 1.0 - swap, orbitAngle: _orbitAngle + math.pi);
     _applyBody(_purple, centreWeight: swap, orbitAngle: _orbitAngle);
+  }
+
+  /// Upright spin axis shared by the planet composition — both the planet
+  /// and the ring rotate about the ring's central axis (model-space Y for
+  /// both assets), so one static composition tilt reads as Saturn-style.
+  static final Vector3 _upAxis = Vector3(0.0, 1.0, 0.0);
+
+  /// Static tilt of the whole planet composition, applied on the shared bob
+  /// pivot: a diagonal horizontal axis so the ring plane inclines toward the
+  /// viewer off-level, which keeps every rotation visibly three-dimensional.
+  static final Vector3 _compositionTiltAxis = Vector3(1.0, 0.0, 0.45)
+    ..normalize();
+  static const double _compositionTiltAngle = 0.42;
+
+  /// Rendered radius of the planet inside the ring, as a fraction of the
+  /// ring's rendered radius. The ring model's measured inner hole ratio is
+  /// ~0.78 of its outer radius; 0.62 fills most of the hole with a visible
+  /// clearance gap so the bodies never intersect even mid-tumble.
+  static const double _planetRadiusFraction = 0.62;
+
+  /// Planet composition: the ring (blue) encircles the planet (purple) —
+  /// both centred on the composition middle, both rotating independently.
+  ///
+  /// The planet spins briskly about the upright axis while the ring rotates
+  /// more slowly in the same direction, station-style; the shared static tilt
+  /// on the bob pivot inclines the whole plane toward the viewer. Each body
+  /// spins under its own pivot chain, so the rates never entangle — the
+  /// three.js ring-around-planet pattern translated onto this rig.
+  void _applyPlanetPose() {
+    const ringRadius = _soloCentreRadius;
+    final planetRadius = ringRadius * _planetRadiusFraction;
+    _bobPivot.rotation =
+        Quaternion.axisAngle(_compositionTiltAxis, _compositionTiltAngle);
+    // Ring: centred, slow stately rotation about its own central axis. The
+    // asymmetric station trusswork makes even a co-planar spin clearly visible.
+    _blue.orbitPivot.position = Vector3.zero();
+    _blue.renderedRadius = ringRadius;
+    _blue.scalePivot.scale = Vector3.all(ringRadius / _blue.modelRadius);
+    _blue.spinPivot.rotation =
+        Quaternion.axisAngle(_upAxis, _spinAngle * 0.55);
+    // Planet: centred inside the ring's hole, spinning faster on its own axis,
+    // with the gentle rock layered on so the globe never looks mechanical.
+    final roll =
+        math.sin(_bobPhase * 0.5 + 0.7 + _purple.phase) * _tiltAmplitude * _activity;
+    final pitch = math.sin(_bobPhase * 0.37 + 2.1 + _purple.phase) *
+        _tiltAmplitude *
+        0.75 *
+        _activity;
+    _purple.orbitPivot.position = Vector3.zero();
+    _purple.renderedRadius = planetRadius;
+    _purple.scalePivot.scale = Vector3.all(planetRadius / _purple.modelRadius);
+    _purple.spinPivot.rotation =
+        Quaternion.axisAngle(_upAxis, _spinAngle) *
+            Quaternion.euler(pitch, 0.0, roll);
   }
 
   /// Applies one body's role blend.
@@ -802,9 +868,10 @@ class GeraldSceneController extends ChangeNotifier {
   /// into the *narrower* of the vertical and horizontal fields of view of the
   /// companion window with [_framingMargin] padding.
   PerspectiveCamera _buildCamera() {
-    // Solo mode never swings an orbiter through the frame, so the camera
-    // frames the centre body tightly instead of the retired orbit's reach.
-    final reach = _solo
+    // Solo/planet compositions never swing an orbiter through the frame, so
+    // the camera frames the centre stage tightly instead of the retired
+    // orbit's reach.
+    final reach = (_solo || planetMode)
         ? _soloCentreRadius + _bobAmplitude
         : math.max(
                 _centreBodyRadius,
