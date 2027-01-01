@@ -148,11 +148,23 @@ class _Base(unittest.TestCase):
             desktop._belongs_to,
         )
         desktop._import_pyautogui = self.mouse  # type: ignore[assignment]
+        # The actuation layer is wininput now: intercept it where the
+        # production code looks it up (the module attribute, fresh per call).
+        from gerald_tools import wininput as _wininput_mod
+        self._wininput_saved = (_wininput_mod.click, _wininput_mod.move_to, _wininput_mod.scroll)
+        def _fake_click(x=None, y=None, button="left", clicks=1, interval=0.05):
+            self.mouse.clicks.append((x, y, clicks, button))
+            return {"clicks": clicks, "button": button}
+        _wininput_mod.click = _fake_click  # type: ignore[assignment]
+        _wininput_mod.move_to = lambda x, y: None  # type: ignore[assignment]
+        _wininput_mod.scroll = lambda amount: None  # type: ignore[assignment]
         desktop._require_windows = lambda: None  # type: ignore[assignment]
         desktop._window_from_point = lambda x, y: 100  # type: ignore[assignment]
         desktop._belongs_to = lambda expected, hit: int(hit) == int(expected)  # type: ignore[assignment]
 
     def tearDown(self):
+        from gerald_tools import wininput as _wininput_mod
+        (_wininput_mod.click, _wininput_mod.move_to, _wininput_mod.scroll) = self._wininput_saved
         (
             desktop._import_pyautogui,
             desktop._require_windows,

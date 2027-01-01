@@ -1247,11 +1247,12 @@ _MOUSE_BUTTONS = {"left", "right", "middle", "primary", "secondary", "back"}
 
 def input_mouse_move(config: PolicyConfig, x: int, y: int, duration: float = 0.0) -> dict[str, Any]:
     _require_windows()
-    pyautogui = _import_pyautogui()
-    duration = max(0.0, min(float(duration), 5.0))
+    # Real-time positioning: SetCursorPos is instant - pyautogui's tweening
+    # added up to `duration` seconds of artificial latency per move.
+    from . import wininput as _wininput
     try:
-        pyautogui.moveTo(int(x), int(y), duration=duration)
-    except Exception as exc:
+        _wininput.move_to(int(x), int(y))
+    except _wininput.InputError as exc:
         raise PolicyError("os_error", f"mouse move failed: {exc}") from exc
     return {"x": int(x), "y": int(y)}
 
@@ -1404,13 +1405,15 @@ def input_mouse_click(
                 "call desktop_observe and retry",
             )
         x, y = plan.x, plan.y
-    pyautogui = _import_pyautogui()
+    from . import wininput as _wininput
     try:
         if x is not None and y is not None:
-            pyautogui.click(x=int(x), y=int(y), clicks=clicks, interval=max(0.0, min(float(interval), 2.0)), button=button)
+            _wininput.click(x=int(x), y=int(y), button=button, clicks=clicks,
+                            interval=max(0.0, min(float(interval), 2.0)))
         else:
-            pyautogui.click(clicks=clicks, interval=max(0.0, min(float(interval), 2.0)), button=button)
-    except Exception as exc:
+            _wininput.click(button=button, clicks=clicks,
+                            interval=max(0.0, min(float(interval), 2.0)))
+    except _wininput.InputError as exc:
         raise PolicyError("os_error", f"mouse click failed: {exc}") from exc
     result: dict[str, Any] = {"x": x, "y": y, "button": button, "clicks": clicks}
     if mark_resolved is not None:
@@ -1441,12 +1444,12 @@ def input_mouse_scroll(config: PolicyConfig, amount: int, x: int | None = None, 
     _require_windows()
     pyautogui = _import_pyautogui()
     amount = max(-100, min(int(amount), 100))
+    from . import wininput as _wininput
     try:
         if x is not None and y is not None:
-            pyautogui.scroll(amount, x=int(x), y=int(y))
-        else:
-            pyautogui.scroll(amount)
-    except Exception as exc:
+            _wininput.move_to(int(x), int(y))
+        _wininput.scroll(amount)
+    except _wininput.InputError as exc:
         raise PolicyError("os_error", f"mouse scroll failed: {exc}") from exc
     return {"amount": amount}
 

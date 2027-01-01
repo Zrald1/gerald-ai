@@ -31,6 +31,9 @@ from . import terminal as _terminal
 from . import toolforge as _toolforge
 from . import vision as _vision
 from . import wait_state as _wait_state
+from .wininput import ensure_dpi_aware as _ensure_dpi_aware
+_ensure_dpi_aware()
+
 from .policy import PolicyConfig, PolicyError
 
 #: Argument names whose value must never reach the audit log for one tool.
