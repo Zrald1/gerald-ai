@@ -532,8 +532,11 @@ class GeraldSceneController extends ChangeNotifier {
 
     if (!idle) {
       final scaled = _activity * dt;
-      _spinAngle =
-          (_spinAngle + _spinRadiansPerSecond * scaled) % (2 * math.pi);
+      // Never wrapped: a modulo here snaps any body spinning at a
+      // fractional rate backwards mid-tumble (the visible "reset"). The
+      // poses are periodic on their own - sinusoidal reversing in planet
+      // mode, axis-angle rotation (inherently 2pi-periodic) elsewhere.
+      _spinAngle = _spinAngle + _spinRadiansPerSecond * scaled;
       _bobPhase += _bobRadiansPerSecond * scaled;
       _rolePhase = (_rolePhase + _roleRadiansPerSecond * scaled) % (2 * math.pi);
       _orbitAngle = (_orbitAngle + _orbitRadiansPerSecond * scaled) %
@@ -651,8 +654,13 @@ class GeraldSceneController extends ChangeNotifier {
     _blue.orbitPivot.position = Vector3.zero();
     _blue.renderedRadius = ringRadius;
     _blue.scalePivot.scale = Vector3.all(ringRadius / _blue.modelRadius);
-    _blue.spinPivot.rotation =
-        Quaternion.axisAngle(_upAxis, _spinAngle * 0.55);
+    // Infinite reversing (ping-pong): the sine sweep turns at zero velocity
+    // with no wrap arithmetic, so the ring can never snap-reset. Amplitude
+    // 0.7pi - a wide, clearly visible sweep before the gentle reversal.
+    _blue.spinPivot.rotation = Quaternion.axisAngle(
+      _upAxis,
+      0.7 * math.pi * math.sin(_spinAngle * 0.55 + 0.9),
+    );
     // Planet: centred inside the ring's hole, spinning faster on its own axis,
     // with the gentle rock layered on so the globe never looks mechanical.
     final roll =
@@ -664,8 +672,9 @@ class GeraldSceneController extends ChangeNotifier {
     _purple.orbitPivot.position = Vector3.zero();
     _purple.renderedRadius = planetRadius;
     _purple.scalePivot.scale = Vector3.all(planetRadius / _purple.modelRadius);
+    // The globe reversing with it: a full half-turn sweep each way.
     _purple.spinPivot.rotation =
-        Quaternion.axisAngle(_upAxis, _spinAngle) *
+        Quaternion.axisAngle(_upAxis, math.pi * math.sin(_spinAngle)) *
             Quaternion.euler(pitch, 0.0, roll);
   }
 
