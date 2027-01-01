@@ -155,6 +155,10 @@ void main() {
       expect(kGeraldBaseSystemPrompt, contains('VISIBLE by default'));
       expect(kGeraldBaseSystemPrompt, contains('app_open'));
       expect(kGeraldBaseSystemPrompt, contains('Silent/background'));
+      // Parallelism discipline: concurrent background jobs + monitoring.
+      expect(kGeraldBaseSystemPrompt, contains('shell_start'));
+      expect(kGeraldBaseSystemPrompt, contains('concurrently'));
+      expect(kGeraldBaseSystemPrompt, contains('shell_jobs'));
     });
 
     test('builder fences the macro index as data', () {

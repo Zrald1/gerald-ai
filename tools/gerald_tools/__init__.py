@@ -14,6 +14,7 @@ import time
 from typing import Any, Callable, Mapping
 
 from . import appopen as _appopen
+from . import jobrunner as _jobrunner
 from . import audit as _audit
 from . import browser as _browser
 from . import desktop as _desktop
@@ -67,6 +68,11 @@ CANONICAL_TOOLS: tuple[str, ...] = (
     "fs_delete_path",
     # terminal / processes
     "shell_run_command",
+    "shell_start",
+    "shell_jobs",
+    "shell_output",
+    "shell_wait",
+    "shell_kill",
     "app_open",
     "proc_list",
     "proc_kill",
@@ -481,6 +487,31 @@ def build_mcp_server(config: PolicyConfig | None = None):
         "app_open",
         "Open a file, folder, URL or application VISIBLY on the user's desktop with its default handler (folder in Explorer, document in its app, URL in the browser) and return immediately. This is the correct tool whenever the user asks to open/show/launch something they should SEE — shell_run_command is the silent path and must not be used for visible opens (GUI launches through it hang). Fire-and-forget: the result only proves the launch was accepted; confirm the window actually appeared with win_list or desktop_observe before claiming it is open. Params: target (path/URL/executable), optional arguments string, optional workdir.",
         _appopen.app_open,
+    )
+    register(
+        "shell_start",
+        "Launch a command in the BACKGROUND and return a job id immediately — the parallelism harness. Use it whenever several independent commands/scripts can overlap: start each one, keep working, then monitor with shell_jobs, read results with shell_output, block briefly with shell_wait, stop one with shell_kill. Output capture keeps only the bounded tail. At most 8 concurrent jobs; a job id proves the process started, nothing more — never claim results before shell_wait/shell_output show them.",
+        _jobrunner.shell_start,
+    )
+    register(
+        "shell_jobs",
+        "List background jobs newest-first (job_id, label, state running/exited/killed/timeout/launch_failed, exit_code, elapsed_ms). The main agent's monitoring surface for parallel work.",
+        _jobrunner.shell_jobs,
+    )
+    register(
+        "shell_output",
+        "Read one background job's bounded stdout/stderr tail plus its current state.",
+        _jobrunner.shell_output,
+    )
+    register(
+        "shell_wait",
+        "Block briefly (bounded, max 15s) until a background job reaches a terminal state; returns state plus output tails.",
+        _jobrunner.shell_wait,
+    )
+    register(
+        "shell_kill",
+        "Kill a running background job's process tree.",
+        _jobrunner.shell_kill,
     )
     register(
         "proc_list",

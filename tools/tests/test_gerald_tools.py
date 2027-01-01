@@ -48,6 +48,11 @@ _CORE_TOOLS = {
     "fs_edit_file", "fs_create_directory", "fs_move_path", "fs_copy_path",
     "fs_delete_path", "fs_find_files", "fs_search_text", "fs_get_metadata",
     "shell_run_command",
+            "shell_start",
+            "shell_jobs",
+            "shell_output",
+            "shell_wait",
+            "shell_kill",
             "app_open", "proc_list", "proc_kill", "sys_info",
     "clipboard_read", "clipboard_write", "screen_size", "screen_screenshot",
     "win_list", "win_focus", "win_close", "screen_work_area", "win_get",
@@ -117,8 +122,8 @@ class CanonicalToolTests(unittest.TestCase):
         )
         self.assertEqual(set(CANONICAL_TOOLS), expected)
         self.assertEqual(len(CANONICAL_TOOLS), len(expected))
-        self.assertEqual(len(CANONICAL_TOOLS), 95)
-        self.assertEqual(len(_CORE_TOOLS), 40)
+        self.assertEqual(len(CANONICAL_TOOLS), 100)
+        self.assertEqual(len(_CORE_TOOLS), 46)
         self.assertEqual(len(_BROWSER_TOOLS), 33)
         self.assertEqual(len(_MEMORY_TOOLS), 5)
         self.assertEqual(len(_DEVIN_TOOLS), 9)
