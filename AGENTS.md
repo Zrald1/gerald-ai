@@ -130,3 +130,24 @@
 - Worker tools are scoped by `ScopedSubAgentRuntime` (allowlist + call-time recheck, fail-closed): `kSubAgentDefaultSafeTools` curated read-only set, `approval_required_in_worker` for gated tools even when scoped, `report_progress` answered worker-internally (<=140 chars, redacted) as ring-buffer events.
 - `SubAgentManager`: per-worker futures + `maxParallel` semaphore + hard cap 16 (`too_many_workers`/`too_many_live_workers`), `drainEvents()` oldest-first bounded ring; `cancel()` with null ids cancels all live workers.
 - Voice progress: the controller drains the event ring only while workers are live (`_syncSubAgentPoll` ~500 ms), redacts every line, and gates speech by phase — idle speaks a one-liner (rate-limited 6 s, capped 6/turn), `speaking` queues behind playback, `thinking`/`listening` batch a <=140-char prefix onto the next reply. `cancel()` cancels workers too.
+
+## Macro engine + library-first architecture notes (Jan 2027)
+- `tools/gerald_tools/macros.py`: macros are data artifacts in
+  `gerald_tools/dynamic/macros/*.macro.json`. `toolforge_record(action=start/stop,
+  save=true, name, triggers, variables)` compiles live recordings; `toolforge_create`
+  is NOT macro compilation — it authors parameterized python tools in `dynamic/`.
+- Steps carry both `i` (execution position, observe calls dropped) and `seq`
+  (recorded-call number that mints `{{var:<seq>.<arg>}}` placeholder keys). `seq`
+  was never stored until the flexible-macro work — do not remove it.
+- `variables` (user-declared slots) rewrite literal args into `{{var:...}}` at
+  compile time, reusing the secret-redaction fail-closed contract: replay without
+  the var = zero execution, `missing_redacted_arg` before any side effect.
+- ARCHITECTURE RULE (user mandate 2027-01-01): the LLM always supervises
+  execution. NO zero-inference replay/reflex paths — a macro or script only ever
+  runs because the model chose it. The library exists to skip the write-debug
+  cycle, not the thinking. The dart side injects MACRO_INDEX (with trigger
+  templates) + GENERATED_SCRIPTS (README-indexed names/purposes) into
+  buildGeraldSystemPrompt; both call sites (classic L1629-ish + realtime L1139-ish)
+  must stay wired when editing the controller.
+- Anchored python patching: never derive anchors from inspect.signature output —
+  it normalizes multi-line signatures to one line. Read the raw source first.
