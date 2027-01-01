@@ -1584,3 +1584,132 @@ __all__ = [
     "input_hotkey",
     "ui_snapshot",
 ]
+
+
+# ---------------------------------------------------------------------------
+# Batch clicking: sequential series and window-targeted parallel
+# ---------------------------------------------------------------------------
+
+_MAX_BATCH_POINTS = 32
+
+
+def _validate_points(points: Any) -> list[tuple[int, int]]:
+    if not isinstance(points, (list, tuple)) or not points:
+        raise PolicyError("invalid_argument", "points must be a non-empty list")
+    if len(points) > _MAX_BATCH_POINTS:
+        raise PolicyError(
+            "invalid_argument", f"points exceeds {_MAX_BATCH_POINTS} entries"
+        )
+    out: list[tuple[int, int]] = []
+    for index, point in enumerate(points):
+        if not isinstance(point, dict):
+            raise PolicyError("invalid_argument", f"points[{index}] must be an object")
+        try:
+            px = int(point["x"])
+            py = int(point["y"])
+        except (KeyError, TypeError, ValueError):
+            raise PolicyError(
+                "invalid_argument", f"points[{index}] needs integer x and y"
+            ) from None
+        out.append((px, py))
+    return out
+
+
+def input_mouse_click_series(
+    config: PolicyConfig,
+    points: Any,
+    button: str = "left",
+    interval_ms: int = 60,
+) -> dict[str, Any]:
+    """Click a sequence of screen points in order with the real cursor.
+
+    Each press rides the atomic SendInput path, so a series is rapid-fire:
+    the travel plus press costs only a few milliseconds per point, paced by
+    ``interval_ms`` (bounded to 500) so the target applications can keep up.
+    Results are honest per point — a failure stops the series and reports
+    exactly which index failed and how far it got.
+    """
+    _require_windows()
+    targets = _validate_points(points)
+    interval_s = max(0.0, min(float(interval_ms), 500.0)) / 1000.0
+    from . import wininput as _wininput
+
+    results: list[dict[str, Any]] = []
+    import time as _time
+
+    for index, (px, py) in enumerate(targets):
+        if index > 0 and interval_s:
+            _time.sleep(interval_s)
+        try:
+            _wininput.click(x=px, y=py, button=button)
+            results.append({"index": index, "x": px, "y": py, "ok": True})
+        except _wininput.InputError as exc:
+            results.append(
+                {"index": index, "x": px, "y": py, "ok": False, "error": str(exc)}
+            )
+            return {
+                "ok": False,
+                "performed": index,
+                "failed_index": index,
+                "results": results,
+                "error": str(exc),
+            }
+    return {
+        "ok": True,
+        "performed": len(targets),
+        "results": results,
+        "method": "sendinput_series",
+        "trusted": True,
+    }
+
+
+def input_mouse_click_parallel(
+    config: PolicyConfig,
+    points: Any,
+    button: str = "left",
+) -> dict[str, Any]:
+    """Click several screen points effectively in parallel.
+
+    One physical cursor cannot be in two places at once, so parallel clicks
+    never move it: each point's window is hit-tested and the button pair is
+    posted straight into that window's queue (the virtual-input pattern), so
+    every target receives its click in the same instant — even windows that
+    are covered or backgrounded.  Honest contract: posted input is not raw
+    input, so a target that validates provenance may ignore it; per-point
+    results always carry ``possibly_ignored: true`` and the effect should be
+    verified (observe afterward) before claiming success.  When trusted
+    input matters more than simultaneity, use input_mouse_click_series.
+    """
+    _require_windows()
+    targets = _validate_points(points)
+    from . import wininput as _wininput
+
+    results: list[dict[str, Any]] = []
+    delivered = 0
+    for index, (px, py) in enumerate(targets):
+        try:
+            info = _wininput.post_click_at(px, py, button=button)
+            delivered += 1
+            results.append(
+                {
+                    "index": index,
+                    "x": px,
+                    "y": py,
+                    "ok": True,
+                    "hwnd": info["hwnd"],
+                    "possibly_ignored": True,
+                }
+            )
+        except _wininput.InputError as exc:
+            results.append(
+                {"index": index, "x": px, "y": py, "ok": False, "error": str(exc)}
+            )
+    return {
+        "ok": delivered == len(targets),
+        "delivered": delivered,
+        "of": len(targets),
+        "results": results,
+        "method": "posted_window_click",
+        "trusted": False,
+        "cursor_moved": False,
+    }

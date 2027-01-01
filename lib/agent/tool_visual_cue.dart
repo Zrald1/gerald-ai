@@ -143,6 +143,8 @@ ToolVisualAction? toolVisualActionForName(String toolName) {
     case 'input_mouse_move':
       return ToolVisualAction.move;
     case 'input_mouse_click':
+    case 'input_mouse_click_series':
+    case 'input_mouse_click_parallel':
     case 'browser_click':
       return ToolVisualAction.click;
     case 'input_mouse_scroll':
@@ -183,12 +185,29 @@ ToolVisualCue? buildToolVisualCue({
   // tools take selectors/refs, so their numeric arguments must never be
   // mistaken for a pointer position.
   final canonical = toolName.trim();
+  final isBatchClick = canonical == 'input_mouse_click_series' ||
+      canonical == 'input_mouse_click_parallel';
   final takesCoordinates = canonical == 'input_mouse_move' ||
       canonical == 'input_mouse_click' ||
-      canonical == 'input_mouse_scroll';
+      canonical == 'input_mouse_scroll' ||
+      isBatchClick;
 
-  final rawX = takesCoordinates ? _boundedCoordinate(arguments['x']) : null;
-  final rawY = takesCoordinates ? _boundedCoordinate(arguments['y']) : null;
+  var rawX = takesCoordinates ? _boundedCoordinate(arguments['x']) : null;
+  var rawY = takesCoordinates ? _boundedCoordinate(arguments['y']) : null;
+  // Batch clicks address a points list; the first point anchors the presenter.
+  // Parallel clicks land at every point at once, but the single presenter
+  // window can only be in one place, so the splash shows at the first target
+  // - documented honestly in the tool catalogue entry.
+  if (isBatchClick && rawX == null && rawY == null) {
+    final points = arguments['points'];
+    if (points is List && points.isNotEmpty) {
+      final first = points.first;
+      if (first is Map) {
+        rawX = _boundedCoordinate(first['x']);
+        rawY = _boundedCoordinate(first['y']);
+      }
+    }
+  }
 
   return ToolVisualCue(
     toolName: canonical,

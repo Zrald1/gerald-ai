@@ -78,8 +78,8 @@ class _Base(unittest.TestCase):
 class ObserveRegistrationTests(_Base):
     def test_tool_is_registered_and_catalog_is_90(self) -> None:
         self.assertIn("browser_observe", CANONICAL_TOOLS)
-        self.assertEqual(len(CANONICAL_TOOLS), 100)
-        self.assertEqual(len(set(CANONICAL_TOOLS)), 100)
+        self.assertEqual(len(CANONICAL_TOOLS), 102)
+        self.assertEqual(len(set(CANONICAL_TOOLS)), 102)
         # Wave C kept browser_wait_for and added browser_wait_state.
         self.assertIn("browser_wait_for", CANONICAL_TOOLS)
         self.assertIn("browser_wait_state", CANONICAL_TOOLS)

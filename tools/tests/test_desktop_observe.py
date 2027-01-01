@@ -125,8 +125,8 @@ class RegistrationTests(_Base):
     def test_tool_is_registered_and_catalog_is_94(self):
         self.assertIn("desktop_observe", CANONICAL_TOOLS)
         # 91 + the 3 Devin session-bridge tools.
-        self.assertEqual(len(CANONICAL_TOOLS), 100)
-        self.assertEqual(len(set(CANONICAL_TOOLS)), 100)
+        self.assertEqual(len(CANONICAL_TOOLS), 102)
+        self.assertEqual(len(set(CANONICAL_TOOLS)), 102)
         self.assertTrue(callable(observe.desktop_observe))
 
     def test_descriptions_document_refs_and_reasons(self):
@@ -388,7 +388,7 @@ class EventTests(_Base):
         provider, observer = self.make()
         observe.desktop_observe(self.cfg)
         provider.calls.clear()
-        observer._on_structure_event(100)
+        observer._on_structure_event(102)
         observer._on_focus_event()
         self.assertEqual(provider.calls, [])
 
@@ -397,7 +397,7 @@ class EventTests(_Base):
         observe.desktop_observe(self.cfg)
         before = len(provider.scan_calls)
         for _ in range(1000):
-            observer._on_structure_event(100)
+            observer._on_structure_event(102)
         # Within the debounce window nothing rescans yet.
         observer.tick()
         self.assertEqual(len(provider.scan_calls), before)

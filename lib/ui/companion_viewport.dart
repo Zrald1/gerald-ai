@@ -6,6 +6,7 @@ import 'package:flutter_scene/scene.dart';
 
 import '../agent/tool_visual_cue.dart';
 import '../scene/gerald_scene_controller.dart';
+import 'click_ripple.dart';
 import '../window/viewport_hit_mask.dart';
 import '../window/viewport_hit_mask_service.dart';
 
@@ -276,7 +277,7 @@ class _CompanionViewportState extends State<CompanionViewport> {
             if (mounted) _pushHitMask(force: true);
           });
         }
-        return SceneView(
+        final sceneView = SceneView(
           controller.scene,
           camera: camera,
           // The group is already settled by now; passing it (plus warmUp)
@@ -291,6 +292,19 @@ class _CompanionViewportState extends State<CompanionViewport> {
             message: 'Renderer unavailable.\n$error',
             onRetry: _retry,
           ),
+        );
+        // The water-splash click feedback rides on top of the scene. It is
+        // pointer-transparent and paints only while a click cue is active;
+        // in presenter mode the window itself sits on the real click point,
+        // so the centred splash lands exactly where the tool clicked.
+        final cue = widget.toolCue;
+        if (cue == null) return sceneView;
+        return Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            sceneView,
+            ClickRippleOverlay(toolCue: cue),
+          ],
         );
       },
     );

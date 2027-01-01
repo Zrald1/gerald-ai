@@ -59,7 +59,8 @@ _CORE_TOOLS = {
     "win_move_resize", "win_show_state", "win_snap", "desktop_arrange",
     "win_move_to_monitor",
     "input_mouse_move",
-    "input_mouse_click", "input_mouse_scroll", "input_type_text",
+    "input_mouse_click", "input_mouse_click_series", "input_mouse_click_parallel",
+    "input_mouse_scroll", "input_type_text",
     "input_press_key", "input_hotkey", "ui_snapshot", "desktop_observe",
     # wave C: desktop wait + Set-of-Marks screenshot tool
     "desktop_wait_state", "screen_marks",
@@ -122,8 +123,8 @@ class CanonicalToolTests(unittest.TestCase):
         )
         self.assertEqual(set(CANONICAL_TOOLS), expected)
         self.assertEqual(len(CANONICAL_TOOLS), len(expected))
-        self.assertEqual(len(CANONICAL_TOOLS), 100)
-        self.assertEqual(len(_CORE_TOOLS), 46)
+        self.assertEqual(len(CANONICAL_TOOLS), 102)
+        self.assertEqual(len(_CORE_TOOLS), 48)
         self.assertEqual(len(_BROWSER_TOOLS), 33)
         self.assertEqual(len(_MEMORY_TOOLS), 5)
         self.assertEqual(len(_DEVIN_TOOLS), 9)

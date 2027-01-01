@@ -97,6 +97,8 @@ CANONICAL_TOOLS: tuple[str, ...] = (
     "desktop_arrange",
     "input_mouse_move",
     "input_mouse_click",
+    "input_mouse_click_series",
+    "input_mouse_click_parallel",
     "input_mouse_scroll",
     "input_type_text",
     "input_press_key",
@@ -586,6 +588,16 @@ def build_mcp_server(config: PolicyConfig | None = None):
         _desktop.input_mouse_click,
     )
     register("input_mouse_scroll", "Scroll the mouse wheel by amount clicks.", _desktop.input_mouse_scroll)
+    register(
+        "input_mouse_click_series",
+        "Click a sequence of screen points in order with the real cursor: points is a list of {x, y} (max 32), paced by interval_ms. Rapid-fire through the atomic SendInput path, trusted real input. Honest per-point results; a failure stops the series and reports the index.",
+        _desktop.input_mouse_click_series,
+    )
+    register(
+        "input_mouse_click_parallel",
+        "Click several screen points effectively in parallel: the button pair is posted straight into each point's window queue (the cursor never moves, even covered windows are clickable). Posted input is not raw input - targets may ignore it (possibly_ignored) so verify the effect afterward; use input_mouse_click_series when trusted input matters more than simultaneity.",
+        _desktop.input_mouse_click_parallel,
+    )
     register("input_type_text", "Type literal text via the keyboard.", _desktop.input_type_text)
     register("input_press_key", "Press a key (e.g. 'enter', 'tab', 'a').", _desktop.input_press_key)
     register("input_hotkey", "Press a key combination (e.g. ['ctrl', 'c']).", _desktop.input_hotkey)

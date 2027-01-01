@@ -209,3 +209,78 @@ def scroll(amount: int) -> None:
     sent = _send_input(_mouse_event(MOUSEEVENTF_WHEEL, ctypes.c_ulong(delta & 0xFFFFFFFF).value))
     if sent != 1:
         raise InputError("SendInput refused the wheel event (UIPI block)")
+
+
+# ---------------------------------------------------------------------------
+# Window-targeted posted clicks (the parallel path)
+# ---------------------------------------------------------------------------
+
+WM_LBUTTONDOWN = 0x0201
+WM_LBUTTONUP = 0x0202
+WM_RBUTTONDOWN = 0x0204
+WM_RBUTTONUP = 0x0205
+WM_MBUTTONDOWN = 0x0207
+WM_MBUTTONUP = 0x0208
+WM_NCHITTEST = 0x0084
+WM_MOUSEACTIVATE = 0x0021
+MK_LBUTTON = 0x0001
+MK_RBUTTON = 0x0002
+MK_MBUTTON = 0x0010
+
+_POST_BUTTONS = {
+    "left": (WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON),
+    "primary": (WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON),
+    "right": (WM_RBUTTONDOWN, WM_RBUTTONUP, MK_RBUTTON),
+    "secondary": (WM_RBUTTONDOWN, WM_RBUTTONUP, MK_RBUTTON),
+    "middle": (WM_MBUTTONDOWN, WM_MBUTTONUP, MK_MBUTTON),
+}
+
+
+def _makelong(x: int, y: int) -> int:
+    """lParam packing with correct signed-16-bit semantics per coordinate."""
+    return ((int(y) & 0xFFFF) << 16) | (int(x) & 0xFFFF)
+
+
+def post_click_at(x: int, y: int, button: str = "left") -> dict:
+    """Post a click to the window at physical screen point (*x*, *y*).
+
+    This is the parallelism primitive: the message is delivered straight to
+    the target window's queue, so the physical cursor never moves and many
+    windows can be clicked in the same instant.  The delivery follows the
+    established virtual-input pattern: hit-test the point, translate into
+    the target's client space with ScreenToClient, wake the window with
+    WM_NCHITTEST + WM_MOUSEACTIVATE, then post the button pair.
+
+    Honest contract: posted input is NOT raw input.  Applications that read
+    only the hardware queue (games, Parsec, some custom controls) or that
+    validate event provenance will ignore it — the caller must treat the
+    result as ``possibly_ignored`` and verify the effect, exactly like the
+    browser DOM-click ladder.
+    """
+    down, up, mk = _POST_BUTTONS.get(button, _POST_BUTTONS["left"])
+    point = wintypes.POINT(int(x), int(y))
+    hwnd = ctypes.windll.user32.WindowFromPoint(point)
+    if not hwnd:
+        raise InputError(f"no window at ({x}, {y})")
+    client = wintypes.POINT(int(x), int(y))
+    if not ctypes.windll.user32.ScreenToClient(hwnd, ctypes.byref(client)):
+        raise InputError(f"ScreenToClient failed for hwnd {hwnd}")
+    lparam = _makelong(client.x, client.y)
+    user32 = ctypes.windll.user32
+    # Wake/activation sequence first (best-effort: results are per-window).
+    user32.SendMessageW(hwnd, WM_NCHITTEST, 0, _makelong(int(x), int(y)))
+    user32.SendMessageW(hwnd, WM_MOUSEACTIVATE, 0, lparam)
+    # Position context first: applications that track the pointer internally
+    # ignore button messages that arrive without a preceding move.
+    user32.PostMessageW(hwnd, 0x0200, 0, lparam)  # WM_MOUSEMOVE
+    posted_down = bool(user32.PostMessageW(hwnd, down, mk, lparam))
+    posted_up = bool(user32.PostMessageW(hwnd, up, 0, lparam))
+    if not (posted_down and posted_up):
+        raise InputError(f"PostMessage refused by hwnd {hwnd}")
+    return {
+        "hwnd": int(hwnd),
+        "client_x": int(client.x),
+        "client_y": int(client.y),
+        "x": int(x),
+        "y": int(y),
+    }
