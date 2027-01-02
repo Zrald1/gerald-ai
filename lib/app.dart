@@ -545,6 +545,9 @@ class _GeraldCompanionShellState extends State<GeraldCompanionShell> {
   /// progress. Everything else keeps the window exactly where it is.
   bool get _shouldRoam =>
       !_presenting &&
+      // An open settings surface must never wander: the large rectangle is a
+      // workspace, not the roaming orb.
+      !_settingsVisible &&
       _policy.shouldRoam(
         idleDuration: _idleDuration,
         roamingEnabled: widget.state.roaming,
@@ -717,7 +720,45 @@ class _GeraldCompanionShellState extends State<GeraldCompanionShell> {
   void _toggleSettingsPanel() {
     if (!mounted) return;
     setState(() => _settingsVisible = !_settingsVisible);
-    if (!_settingsVisible) _focusNode.requestFocus();
+    if (_settingsVisible) {
+      unawaited(_expandWindowForSettings());
+    } else {
+      unawaited(_restoreWindowAfterSettings());
+      _focusNode.requestFocus();
+    }
+    _syncRoamTimer();
+  }
+
+  /// Companion bounds saved before the settings expansion so closing the
+  /// panel restores the orb exactly where it was.
+  Rect? _preSettingsBounds;
+
+  /// Grows the small companion window into the large rectangular control
+  /// surface the panel needs: centred in the work area, capped so it never
+  /// becomes a fullscreen takeover. The presenter is interrupted first so
+  /// its own restore cannot fight the expansion.
+  Future<void> _expandWindowForSettings() async {
+    _cursorPresenter?.interruptForApproval();
+    final service = widget.windowService;
+    final current = await service.getBounds();
+    if (current != null) _preSettingsBounds = current;
+    final work = await service.getWorkArea();
+    if (work == null) return;
+    final width = math.min(work.width * 0.72, 1060.0);
+    final height = math.min(work.height * 0.82, 780.0);
+    final left = work.left + (work.width - width) / 2;
+    final top = work.top + (work.height - height) / 2;
+    await _guard(
+      service.setBounds(Rect.fromLTWH(left, top, width, height)),
+    );
+  }
+
+  Future<void> _restoreWindowAfterSettings() async {
+    final saved = _preSettingsBounds;
+    _preSettingsBounds = null;
+    if (saved == null) return;
+    await _guard(widget.windowService.setBounds(saved));
+    _lastWrittenPosition = null;
   }
 
   /// Caps Lock voice interaction:

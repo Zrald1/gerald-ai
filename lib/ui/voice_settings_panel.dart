@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../voice/voice_conversation_controller.dart';
 import '../voice/voice_settings.dart';
+import 'panel_tabs.dart';
 
 /// Hidden settings surface opened with Ctrl+1.
 ///
@@ -1098,28 +1099,10 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 334, maxHeight: 400),
-        child: Material(
-          color: Colors.transparent,
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xF5161D2B), Color(0xF50B0F18)],
-              ),
-              border: Border.all(color: const Color(0x6659E1FF)),
-              boxShadow: const [
-                BoxShadow(color: Color(0xAA000000), blurRadius: 24, offset: Offset(0, 10)),
-                BoxShadow(color: Color(0x2259E1FF), blurRadius: 18, spreadRadius: 1),
-              ],
-            ),
-            child: SingleChildScrollView(
+  /// The original voice-settings surface, unchanged in content, now
+  /// living as the Settings tab of the control center.
+  Widget _buildSettingsBody() {
+    return SingleChildScrollView(
               padding: const EdgeInsets.all(14),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -1267,6 +1250,147 @@ class _VoiceSettingsPanelState extends State<VoiceSettingsPanel> {
                   ],
                 ],
               ),
+            );
+  }
+
+  /// Active control-center tab index into [_tabLabels].
+  int _activeTab = 0;
+
+  static const List<IconData> _tabIcons = <IconData>[
+    Icons.settings_rounded,
+    Icons.auto_awesome,
+    Icons.psychology_rounded,
+    Icons.history_rounded,
+  ];
+  static const List<String> _tabLabels = <String>[
+    'Settings',
+    'Skills',
+    'Memory',
+    'History',
+  ];
+
+  Widget _buildTabRail() {
+    return SizedBox(
+      width: 108,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SizedBox(height: 12),
+          for (var index = 0; index < _tabLabels.length; index++)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => setState(() => _activeTab = index),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: _activeTab == index
+                        ? const Color(0x3359E1FF)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        _tabIcons[index],
+                        size: 15,
+                        color: _activeTab == index
+                            ? const Color(0xFF65E8FF)
+                            : const Color(0xFF9FB3C8),
+                      ),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          _tabLabels[index],
+                          style: TextStyle(
+                            color: _activeTab == index
+                                ? const Color(0xFF65E8FF)
+                                : const Color(0xFFB8C7D9),
+                            fontSize: 11.5,
+                            fontWeight: _activeTab == index
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          const Spacer(),
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: TextButton.icon(
+              onPressed: widget.onClose,
+              icon: const Icon(Icons.close_rounded,
+                  size: 14, color: Color(0xFFB8C7D9)),
+              label: const Text(
+                'Close',
+                style: TextStyle(color: Color(0xFFB8C7D9), fontSize: 11),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActiveTab() {
+    switch (_activeTab) {
+      case 1:
+        return Padding(
+          padding: const EdgeInsets.all(12),
+          child: SkillsTab(controller: widget.controller),
+        );
+      case 2:
+        return const Padding(
+          padding: EdgeInsets.all(12),
+          child: MemoryTab(),
+        );
+      case 3:
+        return const Padding(
+          padding: EdgeInsets.all(12),
+          child: HistoryTab(),
+        );
+      default:
+        return _buildSettingsBody();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 940, maxHeight: 700),
+        child: Material(
+          color: Colors.transparent,
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xF5161D2B), Color(0xF50B0F18)],
+              ),
+              border: Border.all(color: const Color(0x6659E1FF)),
+              boxShadow: const [
+                BoxShadow(color: Color(0xAA000000), blurRadius: 24, offset: Offset(0, 10)),
+                BoxShadow(color: Color(0x2259E1FF), blurRadius: 18, spreadRadius: 1),
+              ],
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildTabRail(),
+                Container(
+                  width: 1,
+                  margin: const EdgeInsets.only(right: 12),
+                  color: const Color(0x3359E1FF),
+                ),
+                Expanded(child: _buildActiveTab()),
+              ],
             ),
           ),
         ),
